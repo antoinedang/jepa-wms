@@ -1,0 +1,208 @@
+"""Episode sampling, video alignment, and artifacts for comparison evals."""
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from time import perf_counter
+
+import imageio.v2 as imageio
+import numpy as np
+import torch
+from PIL import Image
+
+from evals.video_generation.prompts import build_task_prompt
+
+
+def create_unique_run_dir(base_dir):
+    base_dir = Path(base_dir)
+    base_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    run_dir = base_dir / f"run_{timestamp}"
+    collision = 0
+    while True:
+        try:
+            run_dir.mkdir()
+        except FileExistsError:
+            collision += 1
+            run_dir = base_dir / f"run_{timestamp}_{collision}"
+        else:
+            return run_dir
+
+
+def to_rgb_image(frame):
+    if isinstance(frame, torch.Tensor):
+        frame = frame.detach().cpu().numpy()
+    frame = np.asarray(frame)
+    if frame.ndim == 3 and frame.shape[0] in (1, 3, 4) and frame.shape[-1] not in (1, 3, 4):
+        frame = np.moveaxis(frame, 0, -1)
+    if frame.dtype != np.uint8:
+        frame = np.clip(frame, 0, 255).astype(np.uint8)
+    return np.asarray(Image.fromarray(frame[..., :3]).convert("RGB"))
+
+
+def _reference_frames(observations, preprocessor):
+    visual = observations["visual"]
+    if not isinstance(visual, torch.Tensor):
+        visual = torch.as_tensor(visual)
+    visual = preprocessor.inverse_transform(visual).clamp(0.0, 1.0)
+    visual = (visual * 255.0).round().to(torch.uint8).permute(0, 2, 3, 1).cpu().numpy()
+    return [to_rgb_image(frame) for frame in visual]
+
+
+def _resample_frames(frames, count, size):
+    indexes = np.linspace(0, len(frames) - 1, num=count).round().astype(int)
+    return [
+        np.asarray(Image.fromarray(frames[index]).resize(size, Image.Resampling.BICUBIC).convert("RGB"))
+        for index in indexes
+    ]
+
+
+def _save_video(frames, path, fps):
+    with imageio.get_writer(path, fps=fps, codec="libx264", macro_block_size=1) as writer:
+        for frame in frames:
+            writer.append_data(frame)
+
+
+def _frame_metrics(reference, generated):
+    reference = reference.astype(np.float32) / 255.0
+    generated = generated.astype(np.float32) / 255.0
+    mse = float(np.mean(np.square(reference - generated)))
+    psnr = 100.0 if mse == 0 else float(-10.0 * np.log10(mse))
+    return mse, psnr
+
+
+def _sample_robocasa_trajectory(dataset, rng, subtask, max_attempts):
+    failures = []
+    for _ in range(max_attempts):
+        trajectory_index = int(rng.integers(len(dataset)))
+        try:
+            observations, _, states, _, episode_info = dataset.__getitem__(trajectory_index, subtask=subtask)
+        except (ValueError, KeyError, IndexError) as error:
+            failures.append(str(error))
+            continue
+        if states is None or len(states) == 0:
+            raise ValueError(f"RoboCasa trajectory {trajectory_index} has no simulator states")
+        if len(observations["visual"]) == 0:
+            raise ValueError(f"RoboCasa trajectory {trajectory_index} has no visual frames")
+        return trajectory_index, observations, states, episode_info
+    details = failures[-1] if failures else "no trajectories were available"
+    raise RuntimeError(f"Could not sample subtask '{subtask}' after {max_attempts} attempts: {details}")
+
+
+def _object_description_from_episode(episode_info, fallback):
+    ep_meta = episode_info.get("ep_meta", {}) if isinstance(episode_info, dict) else {}
+    for object_config in ep_meta.get("object_cfgs", []):
+        if object_config.get("name") != "obj":
+            continue
+        category = object_config.get("info", {}).get("cat")
+        if category:
+            return str(category).replace("_", " ")
+    return fallback
+
+
+def compare_episode(
+    *,
+    cfg,
+    episode,
+    dataset,
+    preprocessor,
+    env,
+    generator,
+    model_config,
+    prompt_config,
+    rng,
+    output_dir,
+    lpips_metric=None,
+    vjepa2_metric=None,
+    metric_device="cpu",
+):
+    trajectory_index, observations, states, episode_info = _sample_robocasa_trajectory(
+        dataset,
+        rng,
+        cfg.task_specification.env.subtask,
+        int(cfg.comparison.get("sample_attempts", 100)),
+    )
+    episode_seed = int(cfg.meta.seed + episode)
+    initial_state = states[0]
+    if isinstance(initial_state, torch.Tensor):
+        initial_state = initial_state.detach().cpu().numpy()
+    sim_obs, _ = env.prepare(episode_seed, initial_state, env_info=episode_info)
+    if not isinstance(sim_obs, torch.Tensor) or sim_obs.ndim != 4:
+        raise ValueError("Simulator prepare() must return a uint8 [T,C,H,W] pixel observation")
+    simulator_image = to_rgb_image(sim_obs[-1])
+
+    reference = _reference_frames(observations, preprocessor)
+    reference[0] = simulator_image
+    prompt_config = dict(prompt_config)
+    prompt_config["object_description"] = _object_description_from_episode(
+        episode_info,
+        prompt_config.get("object_description", "the visible graspable object"),
+    )
+    prompt = build_task_prompt(
+        prompt_config,
+        cfg.task_specification.task,
+        cfg.task_specification.env.subtask,
+    )
+    generation_start = perf_counter()
+    generated = generator.generate(Image.fromarray(simulator_image), prompt, seed=episode_seed)
+    generation_seconds = perf_counter() - generation_start
+    generated_native = [to_rgb_image(frame) for frame in generated]
+
+    num_frames = min(len(reference), len(generated_native))
+    if num_frames < 2:
+        raise ValueError("Expert and generated trajectories must each contain at least two frames")
+    output_size = tuple(int(value) for value in cfg.comparison.output_size)
+    aligned_reference = _resample_frames(reference, num_frames, output_size)
+    aligned_generated = _resample_frames(generated_native, num_frames, output_size)
+
+    episode_dir = Path(output_dir) / f"episode_{episode:04d}"
+    episode_dir.mkdir(parents=True, exist_ok=True)
+    fps = int(cfg.comparison.fps)
+    Image.fromarray(simulator_image).save(episode_dir / "conditioning.png")
+    _save_video(generated_native, episode_dir / "generated_raw.mp4", fps)
+    _save_video(aligned_reference, episode_dir / "expert.mp4", fps)
+    _save_video(aligned_generated, episode_dir / "generated.mp4", fps)
+    paired_frames = [
+        np.concatenate((reference_frame, generated_frame), axis=1)
+        for reference_frame, generated_frame in zip(aligned_reference, aligned_generated)
+    ]
+    _save_video(paired_frames, episode_dir / "side_by_side.mp4", fps)
+
+    frame_mse_psnr = [_frame_metrics(ref, gen) for ref, gen in zip(aligned_reference, aligned_generated)]
+    episode_result = {
+        "episode": episode,
+        "trajectory_index": trajectory_index,
+        "seed": episode_seed,
+        "prompt": prompt,
+        "prompt_conditioned": model_config["family"] != "svd_i2v",
+        "model_id": model_config["model_id"],
+        "model_family": model_config["family"],
+        "generation_seconds": generation_seconds,
+        "conditioning_shape": list(simulator_image.shape),
+        "conditioning_dtype": str(simulator_image.dtype),
+        "generated_raw_frames": len(generated_native),
+        "generated_raw_frame_shape": list(generated_native[0].shape),
+        "generated_raw_dtype": str(generated_native[0].dtype),
+        "generated_raw_min": int(min(frame.min() for frame in generated_native)),
+        "generated_raw_max": int(max(frame.max() for frame in generated_native)),
+        "aligned_frames": num_frames,
+        "mean_pixel_mse": float(np.mean([item[0] for item in frame_mse_psnr])),
+        "mean_psnr_db": float(np.mean([item[1] for item in frame_mse_psnr])),
+        "endpoint_psnr_db": frame_mse_psnr[-1][1],
+    }
+    if lpips_metric is not None:
+        distances = []
+        with torch.inference_mode():
+            for ref, gen in zip(aligned_reference, aligned_generated):
+                ref_tensor = torch.from_numpy(ref).permute(2, 0, 1).float().unsqueeze(0) / 127.5 - 1.0
+                gen_tensor = torch.from_numpy(gen).permute(2, 0, 1).float().unsqueeze(0) / 127.5 - 1.0
+                distances.append(float(lpips_metric(ref_tensor.to(metric_device), gen_tensor.to(metric_device)).item()))
+        episode_result["mean_lpips"] = float(np.mean(distances))
+    if vjepa2_metric is not None:
+        episode_result["vjepa2_video_embedding_cosine_distance"] = vjepa2_metric.distance(
+            aligned_reference, aligned_generated
+        )
+
+    with (episode_dir / "metadata.json").open("w") as metadata_file:
+        json.dump(episode_result, metadata_file, indent=2)
+    return episode_result

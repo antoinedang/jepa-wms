@@ -1,0 +1,1 @@
+"""Reusable local video-generation components for evaluations."""

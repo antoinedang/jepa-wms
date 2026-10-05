@@ -1,0 +1,186 @@
+"""Local image-and-text-to-video backends used by evaluation scripts."""
+
+from pathlib import Path
+import tempfile
+
+import numpy as np
+import torch
+from PIL import Image
+
+
+def _to_pil_frames(value):
+    if isinstance(value, torch.Tensor):
+        value = value.detach().cpu().numpy()
+    if isinstance(value, np.ndarray):
+        if value.ndim == 5:
+            value = value[0]
+        frames = list(value) if value.ndim == 4 else [value]
+    else:
+        frames = value
+        if frames and isinstance(frames[0], (list, tuple)):
+            frames = frames[0]
+
+    pil_frames = []
+    for frame in frames:
+        if isinstance(frame, Image.Image):
+            pil_frames.append(frame.convert("RGB"))
+            continue
+        if isinstance(frame, torch.Tensor):
+            frame = frame.detach().cpu().numpy()
+        frame = np.asarray(frame)
+        if frame.ndim == 3 and frame.shape[0] in (1, 3, 4) and frame.shape[-1] not in (1, 3, 4):
+            frame = np.moveaxis(frame, 0, -1)
+        if np.issubdtype(frame.dtype, np.floating):
+            if frame.min() < 0:
+                frame = (frame + 1.0) / 2.0
+            frame = np.clip(frame * 255.0, 0, 255).astype(np.uint8)
+        else:
+            frame = np.clip(frame, 0, 255).astype(np.uint8)
+        if frame.ndim == 3 and frame.shape[-1] == 1:
+            frame = np.repeat(frame, 3, axis=-1)
+        pil_frames.append(Image.fromarray(frame[..., :3]).convert("RGB"))
+
+    if not pil_frames:
+        raise ValueError("The video model returned no frames")
+    return pil_frames
+
+
+class DiffusersImageToVideoGenerator:
+    """Lazy Diffusers adapter for Wan I2V and LTX image-conditioned video."""
+
+    def __init__(self, config):
+        self.config = dict(config)
+        self.family = self.config["family"]
+        if self.family not in {"wan_i2v", "ltx_i2v", "svd_i2v", "cogvideox_i2v"}:
+            raise ValueError(f"Unsupported Diffusers video model family: {self.family}")
+        self.model_id = self.config["model_id"]
+        self.device = self.config.get("device", "cuda" if torch.cuda.is_available() else "cpu")
+        dtype_name = self.config.get("dtype", "bfloat16")
+        if not hasattr(torch, dtype_name):
+            raise ValueError(f"Unknown torch dtype: {dtype_name}")
+        self.dtype = getattr(torch, dtype_name)
+        self.pipeline = None
+
+    def _load(self):
+        if self.pipeline is not None:
+            return
+        try:
+            import diffusers
+        except ImportError as error:
+            raise ImportError(
+                "Video generation requires the optional Diffusers dependencies. "
+                "Install them in the active environment before selecting this backend."
+            ) from error
+
+        if self.family == "wan_i2v":
+            pipeline_class = getattr(diffusers, "WanImageToVideoPipeline", None)
+            if pipeline_class is None:
+                raise ImportError("This Diffusers version does not provide WanImageToVideoPipeline")
+        elif self.family == "svd_i2v":
+            pipeline_class = getattr(diffusers, "StableVideoDiffusionPipeline", None)
+            if pipeline_class is None:
+                raise ImportError("This Diffusers version does not provide StableVideoDiffusionPipeline")
+        elif self.family == "cogvideox_i2v":
+            pipeline_class = getattr(diffusers, "CogVideoXImageToVideoPipeline", None)
+            if pipeline_class is None:
+                raise ImportError("This Diffusers version does not provide CogVideoXImageToVideoPipeline")
+        else:
+            pipeline_class = getattr(diffusers, "LTXConditionPipeline", None)
+            if pipeline_class is None:
+                raise ImportError("This Diffusers version does not provide LTXConditionPipeline")
+
+        load_kwargs = {"torch_dtype": self.dtype, "low_cpu_mem_usage": True}
+        if self.config.get("variant"):
+            load_kwargs["variant"] = self.config["variant"]
+        self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
+        if self.family == "cogvideox_i2v":
+            if self.config.get("vae_slicing", True):
+                self.pipeline.vae.enable_slicing()
+            if self.config.get("vae_tiling", True):
+                self.pipeline.vae.enable_tiling()
+        if self.config.get("cpu_offload", False):
+            offload_mode = self.config.get("cpu_offload_mode", "model")
+            if offload_mode == "sequential":
+                self.pipeline.enable_sequential_cpu_offload()
+            elif offload_mode == "model":
+                self.pipeline.enable_model_cpu_offload()
+            else:
+                raise ValueError(f"Unknown CPU offload mode: {offload_mode}")
+        else:
+            self.pipeline.to(self.device)
+
+    def generate(self, image, prompt, seed):
+        self._load()
+        image = image.convert("RGB") if isinstance(image, Image.Image) else Image.fromarray(image).convert("RGB")
+        width = int(self.config.get("width", image.width))
+        height = int(self.config.get("height", image.height))
+        num_frames = int(self.config.get("num_frames", 49))
+        num_inference_steps = int(self.config.get("num_inference_steps", 30))
+        generator = torch.Generator(device=self.device).manual_seed(int(seed))
+
+        call_kwargs = {
+            "prompt": prompt,
+            "height": height,
+            "width": width,
+            "num_frames": num_frames,
+            "num_inference_steps": num_inference_steps,
+            "guidance_scale": float(self.config.get("guidance_scale", 5.0)),
+            "generator": generator,
+        }
+        negative_prompt = self.config.get("negative_prompt")
+        if negative_prompt:
+            call_kwargs["negative_prompt"] = negative_prompt
+        if self.family == "svd_i2v":
+            output = self.pipeline(
+                image=image,
+                height=int(self.config.get("height", 576)),
+                width=int(self.config.get("width", 576)),
+                num_frames=num_frames,
+                num_inference_steps=num_inference_steps,
+                min_guidance_scale=float(self.config.get("min_guidance_scale", 1.0)),
+                max_guidance_scale=float(self.config.get("max_guidance_scale", 3.0)),
+                motion_bucket_id=int(self.config.get("motion_bucket_id", 127)),
+                noise_aug_strength=float(self.config.get("noise_aug_strength", 0.02)),
+                decode_chunk_size=int(self.config.get("decode_chunk_size", 2)),
+                generator=generator,
+            )
+        elif self.family in {"wan_i2v", "cogvideox_i2v"}:
+            output = self.pipeline(image=image, **call_kwargs)
+        else:
+            from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
+            from diffusers.utils import export_to_video, load_video
+
+            with tempfile.TemporaryDirectory() as temp_dir:
+                input_video_path = Path(temp_dir) / "condition.mp4"
+                export_to_video([image], str(input_video_path), fps=int(self.config.get("input_fps", 1)))
+                condition_video = load_video(str(input_video_path))
+            output = self.pipeline(
+                conditions=[LTXVideoCondition(video=condition_video, frame_index=0)],
+                **call_kwargs,
+            )
+
+        frames = getattr(output, "frames", None)
+        if frames is None:
+            frames = getattr(output, "videos", None)
+        if frames is None:
+            raise TypeError("The selected video pipeline returned neither frames nor videos")
+        return _to_pil_frames(frames)
+
+
+def resolve_model_config(config):
+    config = dict(config)
+    profiles = config.pop("profiles", {})
+    profile_name = config.pop("profile", None)
+    if profile_name is not None:
+        if profile_name not in profiles:
+            raise ValueError(f"Unknown video model profile: {profile_name}")
+        config = {**profiles[profile_name], **config}
+    return config
+
+
+def create_generator(config):
+    config = resolve_model_config(config)
+    backend = config.get("backend", "diffusers")
+    if backend == "diffusers":
+        return DiffusersImageToVideoGenerator(config)
+    raise ValueError(f"Unknown video generation backend: {backend}")

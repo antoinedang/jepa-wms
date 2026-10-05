@@ -1,0 +1,120 @@
+"""Eval-plugin entry point and run orchestration for video comparison."""
+
+import csv
+import json
+import logging
+from pathlib import Path
+
+import numpy as np
+import torch
+from omegaconf import OmegaConf
+
+from evals.simu_env_planning.envs.init import make_env
+from evals.utils import make_datasets
+from evals.video_generation.generator import create_generator, resolve_model_config
+from evals.video_generation_compare.comparison import compare_episode, create_unique_run_dir
+from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
+from src.utils.yaml_utils import expand_env_vars
+
+log = logging.getLogger(__name__)
+
+
+def _initialize_lpips(enabled, device):
+    if not enabled:
+        return None
+    import lpips
+
+    return lpips.LPIPS(net="vgg").eval().to(device)
+
+
+def _save_results(output_dir, results):
+    if not results:
+        return
+    with (output_dir / "metrics.csv").open("w", newline="") as metrics_file:
+        writer = csv.DictWriter(metrics_file, fieldnames=list(results[0]))
+        writer.writeheader()
+        writer.writerows(results)
+
+    summary = {
+        "episodes": len(results),
+        "mean_pixel_mse": float(np.mean([result["mean_pixel_mse"] for result in results])),
+        "mean_psnr_db": float(np.mean([result["mean_psnr_db"] for result in results])),
+        "mean_generation_seconds": float(np.mean([result["generation_seconds"] for result in results])),
+    }
+    if "mean_lpips" in results[0]:
+        summary["mean_lpips"] = float(np.mean([result["mean_lpips"] for result in results]))
+    metric_key = "vjepa2_video_embedding_cosine_distance"
+    if metric_key in results[0]:
+        summary[metric_key] = float(np.mean([result[metric_key] for result in results]))
+    with (output_dir / "summary.json").open("w") as summary_file:
+        json.dump(summary, summary_file, indent=2)
+
+
+def main(args_eval, resume_preempt=False):
+    args_eval = expand_env_vars(args_eval)
+    cfg = OmegaConf.create(args_eval)
+    output_dir = create_unique_run_dir(Path(cfg.folder) / cfg.tag)
+    cfg.run_output_dir = str(output_dir)
+    with (output_dir / "config.yaml").open("w") as config_file:
+        OmegaConf.save(cfg, config_file)
+
+    data_cfg = OmegaConf.to_container(cfg.model_kwargs.data, resolve=True)
+    data_aug_cfg = OmegaConf.to_container(cfg.model_kwargs.get("data_aug", {}), resolve=True)
+    cfg.frameskip = int(data_cfg["custom"]["frameskip"])
+    dataset, preprocessor = make_datasets(
+        data_cfg,
+        data_aug_cfg,
+        world_size=1,
+        rank=0,
+        filter_first_episodes=int(cfg.comparison.get("filter_first_episodes", 100)),
+    )
+
+    cfg.task_specification.goal_source = "dset"
+    cfg.task_specification.multitask = False
+    cfg.meta.seed = int(cfg.meta.get("seed", 0))
+    model_config = resolve_model_config(OmegaConf.to_container(cfg.video_generation.model, resolve=True))
+    prompt_config = OmegaConf.to_container(cfg.video_generation.prompt, resolve=True)
+    generator = create_generator(model_config)
+    metric_device = model_config.get("device", "cuda" if torch.cuda.is_available() else "cpu")
+    lpips_metric = _initialize_lpips(cfg.comparison.metrics.get("lpips", False), metric_device)
+    vjepa2_metric = create_vjepa2_embedding_metric(
+        OmegaConf.to_container(cfg.comparison.metrics.vjepa2_embedding, resolve=True)
+    )
+    env = make_env(cfg)
+    rng = np.random.default_rng(cfg.meta.seed)
+    results = []
+
+    try:
+        for episode in range(int(cfg.meta.eval_episodes)):
+            episode_result = compare_episode(
+                cfg=cfg,
+                episode=episode,
+                dataset=dataset,
+                preprocessor=preprocessor,
+                env=env,
+                generator=generator,
+                model_config=model_config,
+                prompt_config=prompt_config,
+                rng=rng,
+                output_dir=output_dir,
+                lpips_metric=lpips_metric,
+                vjepa2_metric=vjepa2_metric,
+                metric_device=metric_device,
+            )
+            results.append(episode_result)
+            log.info(
+                "Episode %d/%d trajectory=%d PSNR=%.2f dB generation=%.1fs",
+                episode + 1,
+                int(cfg.meta.eval_episodes),
+                episode_result["trajectory_index"],
+                episode_result["mean_psnr_db"],
+                episode_result["generation_seconds"],
+            )
+    finally:
+        close = getattr(env, "close", None)
+        if close is not None:
+            close()
+
+    _save_results(output_dir, results)
+    log.info("Saved video-generation comparison to %s", output_dir)
+    return results

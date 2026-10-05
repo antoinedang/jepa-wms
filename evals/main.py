@@ -54,6 +54,16 @@ parser.add_argument("--eval-episodes", type=int, help="Override the number of ev
 parser.add_argument("--render-onscreen", action="store_true", help="Open a live simulator viewer")
 parser.add_argument("--camera-name", type=str, default="robot0_leftview", help="Camera used by the live viewer")
 parser.add_argument("--quick-preview", action="store_true", help="Use a tiny planner budget for live visualization")
+parser.add_argument(
+    "--video-model-profile",
+    type=str,
+    help="Override video_generation.model.profile for video-generation evals",
+)
+parser.add_argument(
+    "--video-subtask",
+    choices=["reach", "pick", "place", "reach-pick", "pick-place", "reach-pick-place"],
+    help="Override task_specification.env.subtask for video-generation evals",
+)
 
 
 def process_main(args, rank, fname, world_size, devices):
@@ -93,6 +103,27 @@ def process_main(args, rank, fname, world_size, devices):
             params["experiment"]["optimization"]["batch_size"] = args.batch_size
         if args.folder:
             params["folder"] = args.folder
+        if args.video_model_profile:
+            video_generation = params.get("video_generation")
+            if video_generation is None:
+                raise ValueError("--video-model-profile requires a video_generation section in the config")
+            model_cfg = video_generation.setdefault("model", {})
+            profiles = model_cfg.get("profiles", {})
+            if args.video_model_profile not in profiles:
+                raise ValueError(
+                    f"Unknown video model profile {args.video_model_profile!r}; "
+                    f"available profiles: {', '.join(profiles)}"
+                )
+            model_cfg["profile"] = args.video_model_profile
+            tag = params.get("tag", "")
+            tag_parent, separator, tag_suffix = tag.rpartition("/")
+            if tag_suffix in profiles:
+                params["tag"] = f"{tag_parent}{separator}{args.video_model_profile}"
+            else:
+                params["tag"] = f"{tag.rstrip('/')}/{args.video_model_profile}" if tag else args.video_model_profile
+        if args.video_subtask:
+            env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
+            env_cfg["subtask"] = args.video_subtask
         params["use_fsdp"] = args.use_fsdp
         logger.info("loaded params...")
 

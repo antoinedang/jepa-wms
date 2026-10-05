@@ -1,0 +1,108 @@
+# Video Generation Evaluation
+
+The first evaluation compares a locally generated image-and-text-conditioned video with a RoboCasa demonstration. It restores the sampled demonstration's simulator state and gives the generator only the simulator-rendered image and task prompt. Demonstration images are used as evaluation references, not as generation inputs.
+
+## Setup and Run
+
+Run commands from the `jepa-wms` directory. Set the same RoboCasa dataset and `JEPAWM_LOGS` environment variables used by the existing planning evaluations.
+
+Install the optional model dependencies in the active JEPA-WM environment:
+
+```bash
+pip install -e '.[video-generation]'
+```
+
+### 1. One-Episode Smoke Run
+
+For an image-conditioned visual sanity check on a constrained laptop, use Stable Video Diffusion XT with sequential CPU offload and chunked decoding:
+
+```bash
+python -m evals.main \
+	--fname configs/video_generation/robocasa_pnp.yaml \
+	--debug \
+	--eval-episodes 1 \
+	--video-model-profile svd \
+	--folder "$JEPAWM_LOGS/video_generation/smoke"
+```
+
+### 2. Fixed-Seed Model Comparison
+
+Run all three configured profiles over the same eight sampled episodes. The config seed and dataset sampling settings stay fixed; each profile writes to its own output directory.
+
+```bash
+for profile in wan22_ti2v_5b wan22_i2v_a14b ltx_video_098; do
+	python -m evals.main \
+		--fname configs/video_generation/robocasa_pnp.yaml \
+		--debug \
+		--eval-episodes 8 \
+		--video-model-profile "$profile" \
+		--folder "$JEPAWM_LOGS/video_generation/model_sweep/$profile"
+done
+```
+
+Configured profiles are Wan2.2 TI2V-5B, Wan2.2 I2V-A14B, and LTX-Video 0.9.8-dev. They share the generation settings schema; each profile can override those settings. Model weights are downloaded by Diffusers on first use.
+
+The `svd` profile is image-conditioned only and ignores the task prompt; it is useful for checking whether the starting image produces coherent motion, but it does not test instruction following.
+
+CogVideoX needs the SentencePiece tokenizer dependency included in the `video-generation` extra. After updating that extra, reinstall it in the active `jepa-wms` environment with `pip install -e '.[video-generation]'`.
+
+### 1b. Larger Prompt-Conditioned Try
+
+To compare against SVD with a model that uses both the starting image and task text, try CogVideoX-5B-I2V:
+
+```bash
+python -m evals.main \
+	--fname configs/video_generation/robocasa_pnp.yaml \
+	--debug \
+	--eval-episodes 1 \
+	--video-model-profile cogvideox_5b_i2v \
+	--folder "$JEPAWM_LOGS/video_generation/cogvideox-smoke"
+```
+
+This is a substantial size jump from SVD XT, not a small step. The profile enables sequential CPU offload and VAE slicing/tiling, but generation may be slow and still exceed a constrained WSL memory limit. Keep `svd` as the quick visual sanity check.
+
+### 3. Compare Task Stages
+
+This holds the model fixed and compares reach, pick, and place. The expert clip is sampled from the requested subtask, and the same stage is inserted into the generated-video prompt.
+
+```bash
+for subtask in reach pick place; do
+	python -m evals.main \
+		--fname configs/video_generation/robocasa_pnp.yaml \
+		--debug \
+		--eval-episodes 8 \
+		--video-model-profile wan22_ti2v_5b \
+		--video-subtask "$subtask" \
+		--folder "$JEPAWM_LOGS/video_generation/subtasks/$subtask"
+done
+```
+
+### 4. Prompt Ablation
+
+Copy `configs/video_generation/robocasa_pnp.yaml` for each prompt variant. Change only `video_generation.prompt.prompt_template` and give each copy a distinct `tag`; keep the profile, seed, episode count, and subtask fixed. Launch each copy with `--fname path/to/prompt_variant.yaml`. For example, compare the default action-oriented prompt with a shorter instruction that names only the target manipulation.
+
+The launcher also accepts `--video-model-profile` and `--video-subtask` overrides, so model and stage sweeps do not require editing the base YAML. Selecting a model profile also replaces the profile suffix in `tag` (or appends it to a custom tag), keeping run names aligned with the selected model. Other generation settings (resolution, frame count, inference steps, guidance, negative prompt, dtype, and offload) are controlled by the selected profile in the YAML.
+
+The profile list is an initial set of general video-generation candidates, not a ranking or a claim that any one is best for robot manipulation. Compare identical sampled simulator starts and seeds across profiles. The YAML controls prompt construction and optional LPIPS calculation.
+
+The default comparison uses the smaller V-JEPA 2.1 ViT-Base-384 backbone and its distilled checkpoint. It instantiates the model with `torch.hub.load('facebookresearch/vjepa2', 'vjepa2_1_vit_base_384', pretrained=False)`, then loads `local_checkpoint` if that matching-version file exists, or the public `checkpoint_url` through PyTorch's cache-aware downloader. This avoids the current upstream Hub factory's `localhost:8300` checkpoint URL while retaining local cache reuse and download-on-miss behavior. Uniformly sampled aligned frames are encoded as a video, their spatiotemporal patch embeddings are mean-pooled, and `vjepa2_video_embedding_cosine_distance = 1 - cosine_similarity` is reported. Lower values indicate closer clip embeddings.
+
+V-JEPA 2.1 is not a byte-for-byte drop-in checkpoint replacement: it uses a separate checkpoint and 384-pixel input. To use V-JEPA 2.1 ViT-Giant-384, change `hub_model` to `vjepa2_1_vit_giant_384`, `checkpoint_url` to `https://dl.fbaipublicfiles.com/vjepa2/vjepa2_1_vitg_384.pt`, and `checkpoint_key` to `target_encoder`. To use V-JEPA 2.0 ViT-Giant instead, change `hub_model` to `vjepa2_vit_giant`, `checkpoint_url` to `https://dl.fbaipublicfiles.com/vjepa2/vitg.pt`, `checkpoint_key` to `target_encoder`, and `image_size` to `256`. Disable the metric with `enabled: false` to skip loading an embedding encoder. Scores from different V-JEPA versions should be treated as separate metrics, not directly compared as if calibrated to the same scale.
+
+## Code Layout
+
+The folders follow the existing eval-plugin pattern rather than grouping everything under one script:
+
+- `evals/main.py` loads YAML and applies command-line overrides; `eval_name` selects the plugin through `evals/scaffold.py`.
+- `evals/video_generation/` contains reusable generation components. Prompt construction and model adapters live here so a future planner eval can use the same config and model code.
+- `evals/video_generation_compare/eval.py` is the plugin entry point. It initializes the data, environment, and model once, then aggregates episode results.
+- `evals/video_generation_compare/comparison.py` handles one paired episode: sample a demonstration, restore the simulator start, generate, align, score, and write media.
+- `configs/video_generation/robocasa_pnp.yaml` is the experiment definition; model settings belong in profile entries, while comparison/data settings stay outside those entries.
+
+This split keeps model inference independent of the RoboCasa comparison workflow and keeps the eval plugin compatible with the repository's normal launcher.
+
+## Outputs
+
+Each invocation creates a fresh UTC-timestamped run directory under `<folder>/<tag>/run_<timestamp>/`; existing runs are never reused. The resolved config is written there before dataset/model initialization, so even an interrupted run records its settings and `run_output_dir`. Any files directly under the older `<folder>/<tag>/` layout are from runs made before unique run directories were added. Each episode directory contains `conditioning.png` (the exact RGB image sent to the model), `generated_raw.mp4` (model frames before resizing or temporal alignment), the expert reference, aligned generated video, side-by-side video, and JSON metadata with frame shapes and RGB ranges. Inspect the conditioning image first. If it looks correct but `generated_raw.mp4` is already corrupted, suspect the model/prompt or model decoding. If the raw video looks reasonable but the aligned output does not, inspect the resize/alignment path. The run directory contains per-episode `metrics.csv`, an aggregate `summary.json`, and the resolved evaluation config. Metrics include mean pixel error, PSNR, and V-JEPA 2 video-embedding cosine distance; LPIPS remains separately optional.
+
+The V-JEPA 2 distance is a learned representation comparison, not a calibrated success score; it does not establish that generated frames are executable robot states or measure simulator task success. Generated-goal planner integration is a later step.
