@@ -30,8 +30,9 @@ def _initialize_lpips(enabled, device):
 def _save_results(output_dir, results):
     if not results:
         return
+    fieldnames = list(dict.fromkeys(key for result in results for key in result))
     with (output_dir / "metrics.csv").open("w", newline="") as metrics_file:
-        writer = csv.DictWriter(metrics_file, fieldnames=list(results[0]))
+        writer = csv.DictWriter(metrics_file, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(results)
 
@@ -46,6 +47,27 @@ def _save_results(output_dir, results):
     metric_key = "vjepa2_video_embedding_cosine_distance"
     if metric_key in results[0]:
         summary[metric_key] = float(np.mean([result[metric_key] for result in results]))
+    path_success_key = "path_following_success"
+    if path_success_key in results[0]:
+        summary["path_following_success_rate"] = float(np.mean([result[path_success_key] for result in results]))
+        summary["mean_path_following_reward"] = float(
+            np.mean([result["path_following_reward"] for result in results])
+        )
+        summary["mean_path_following_success_distance"] = float(
+            np.mean([result["path_following_success_distance"] for result in results])
+        )
+        summary["mean_path_following_end_distance"] = float(
+            np.mean([result["path_following_end_distance"] for result in results])
+        )
+        summary["mean_path_following_seconds"] = float(
+            np.mean([result["path_following_seconds"] for result in results])
+        )
+        summary["mean_path_following_planning_calls"] = float(
+            np.mean([result["path_following_planning_calls"] for result in results])
+        )
+        summary["mean_path_following_steps"] = float(
+            np.mean([result["path_following_steps"] for result in results])
+        )
     with (output_dir / "summary.json").open("w") as summary_file:
         json.dump(summary, summary_file, indent=2)
 

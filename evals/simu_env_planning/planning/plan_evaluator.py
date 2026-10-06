@@ -12,6 +12,7 @@ import numpy as np
 import torch
 from einops import rearrange
 from matplotlib import pyplot as plt
+from PIL import Image
 from tensordict.tensordict import TensorDict
 from tqdm.auto import tqdm
 
@@ -452,7 +453,7 @@ class PlanEvaluator:
             raise ValueError(f"Unknown goal source: {cfg.task_specification.goal_source}")
         return init_obs, goal_obs, expert_obses, expert_success
 
-    def eval(self, cfg, agent, env, task_idx=-1, ep=0):
+    def eval(self, cfg, agent, env, task_idx=-1, ep=0, episode_override=None, return_episode_data=False):
         """
         Central evaluation function called by the eval loop.
         """
@@ -467,6 +468,8 @@ class PlanEvaluator:
             self.ep_plan_vis_dir = work_dir / "plan_vis"
             os.makedirs(self.ep_plan_vis_dir, exist_ok=True)
         ep_seed = (cfg.local_seed * cfg.local_seed + ep * cfg.local_seed) % (2**32 - 2)
+        if episode_override is not None:
+            ep_seed = int(episode_override["seed"])
         self.expert_actions = None
         # To set agent env to the correct task_idx if env is multitask
         # this changes the rand_vec since we had not frozen it.
@@ -478,13 +481,47 @@ class PlanEvaluator:
         unwrapped.seeded_rand_vec = True
         env.seed(ep_seed)
 
-        init_obs, goal_obs, expert_obses, expert_success = self.set_episode(
-            cfg,
-            agent,
-            env,
-            ep_seed,
-            task_idx=task_idx,
-        )
+        if episode_override is None:
+            init_obs, goal_obs, expert_obses, expert_success = self.set_episode(
+                cfg,
+                agent,
+                env,
+                ep_seed,
+                task_idx=task_idx,
+            )
+        else:
+            env_info = episode_override["env_info"]
+            if cfg.task_specification.env.get("subtask") is not None and "place" in cfg.task_specification.env.subtask:
+                env.env.env.env.goal_obj_pos = env_info["meta_data_info"]["current_obj_pos"][-1]
+            env.update_env(env_info)
+            initial_observation, initial_info = env.prepare(
+                ep_seed,
+                episode_override["initial_state"],
+                env_info=env_info,
+            )
+            init_obs = make_td(initial_observation, initial_info)
+            generated_goal = Image.fromarray(np.asarray(episode_override["generated_goal_frame"])).convert("RGB")
+            generated_goal = generated_goal.resize(
+                (cfg.task_specification.img_size, cfg.task_specification.img_size),
+                Image.Resampling.BICUBIC,
+            )
+            goal_frame = torch.from_numpy(np.asarray(generated_goal).copy()).permute(2, 0, 1)
+            initial_visual = init_obs["visual"]
+            if cfg.task_specification.obs_concat_channels:
+                if initial_visual.ndim != 3 or initial_visual.shape[0] % 3:
+                    raise ValueError("Expected concatenated RGB channels in the initial RoboCasa observation")
+                goal_visual = torch.cat([goal_frame] * (initial_visual.shape[0] // 3), dim=0)
+            else:
+                if initial_visual.ndim != 4:
+                    raise ValueError("Expected [T,C,H,W] initial RoboCasa observations")
+                goal_visual = goal_frame.unsqueeze(0).expand(initial_visual.shape[0], -1, -1, -1).clone()
+            goal_obs = init_obs.clone()
+            goal_obs["visual"] = goal_visual
+            expert_obses = []
+            expert_success = float("nan")
+            self.state_g = episode_override.get("goal_state")
+            if "max_episode_steps" in cfg.task_specification:
+                env.set_max_steps(cfg.task_specification.max_episode_steps)
         if cfg.logging.optional_plots:
             save_init_goal_frame(
                 init_obs, goal_obs, vis_work_dir=vis_work_dir, concat_channels=env.obs_concat_channels
@@ -614,7 +651,7 @@ class PlanEvaluator:
         else:
             total_lpips, total_emb_l2 = -1.0, -1.0
 
-        return (
+        episode_metrics = (
             expert_success,
             success,
             ep_reward,
@@ -627,3 +664,11 @@ class PlanEvaluator:
             total_lpips,
             total_emb_l2,
         )
+        if return_episode_data:
+            return {
+                "metrics": episode_metrics,
+                "observations": episode_obses,
+                "actions": planned_actions,
+                "infos": infos,
+            }
+        return episode_metrics

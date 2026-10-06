@@ -106,24 +106,31 @@ def process_main(args, rank, fname, world_size, devices):
         if args.video_model_profile:
             video_generation = params.get("video_generation")
             if video_generation is None:
-                raise ValueError("--video-model-profile requires a video_generation section in the config")
-            model_cfg = video_generation.setdefault("model", {})
-            profiles = model_cfg.get("profiles", {})
-            if args.video_model_profile not in profiles:
-                raise ValueError(
-                    f"Unknown video model profile {args.video_model_profile!r}; "
-                    f"available profiles: {', '.join(profiles)}"
-                )
-            model_cfg["profile"] = args.video_model_profile
-            tag = params.get("tag", "")
-            tag_parent, separator, tag_suffix = tag.rpartition("/")
-            if tag_suffix in profiles:
-                params["tag"] = f"{tag_parent}{separator}{args.video_model_profile}"
+                if params.get("eval_name") == "video_generation_path_planning":
+                    params["video_model_profile"] = args.video_model_profile
+                else:
+                    raise ValueError("--video-model-profile requires a video_generation section in the config")
             else:
-                params["tag"] = f"{tag.rstrip('/')}/{args.video_model_profile}" if tag else args.video_model_profile
+                model_cfg = video_generation.setdefault("model", {})
+                profiles = model_cfg.get("profiles", {})
+                if args.video_model_profile not in profiles:
+                    raise ValueError(
+                        f"Unknown video model profile {args.video_model_profile!r}; "
+                        f"available profiles: {', '.join(profiles)}"
+                    )
+                model_cfg["profile"] = args.video_model_profile
+                tag = params.get("tag", "")
+                tag_parent, separator, tag_suffix = tag.rpartition("/")
+                if tag_suffix in profiles:
+                    params["tag"] = f"{tag_parent}{separator}{args.video_model_profile}"
+                else:
+                    params["tag"] = f"{tag.rstrip('/')}/{args.video_model_profile}" if tag else args.video_model_profile
         if args.video_subtask:
-            env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
-            env_cfg["subtask"] = args.video_subtask
+            if params.get("eval_name") == "video_generation_path_planning":
+                params["video_subtask"] = args.video_subtask
+            else:
+                env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
+                env_cfg["subtask"] = args.video_subtask
         params["use_fsdp"] = args.use_fsdp
         logger.info("loaded params...")
 

@@ -71,6 +71,13 @@ def _frame_metrics(reference, generated):
     return mse, psnr
 
 
+def select_generated_goal_frame(generated_frames):
+    """Choose the generated image that the path planner should target."""
+    if not generated_frames:
+        raise ValueError("Video generation returned no frames")
+    return generated_frames[-1]
+
+
 def _sample_robocasa_trajectory(dataset, rng, subtask, max_attempts):
     failures = []
     for _ in range(max_attempts):
@@ -115,6 +122,7 @@ def compare_episode(
     lpips_metric=None,
     vjepa2_metric=None,
     metric_device="cpu",
+    path_follow_callback=None,
 ):
     trajectory_index, observations, states, episode_info = _sample_robocasa_trajectory(
         dataset,
@@ -190,6 +198,55 @@ def compare_episode(
         "mean_psnr_db": float(np.mean([item[1] for item in frame_mse_psnr])),
         "endpoint_psnr_db": frame_mse_psnr[-1][1],
     }
+    if path_follow_callback is not None:
+        generated_goal_frame = select_generated_goal_frame(generated_native)
+        Image.fromarray(generated_goal_frame).save(episode_dir / "generated_goal.png")
+        path_result = path_follow_callback(
+            initial_state=states[0],
+            episode_info=episode_info,
+            generated_goal_frame=generated_goal_frame,
+            episode_seed=episode_seed,
+            trajectory_index=trajectory_index,
+        )
+        path_frames = [to_rgb_image(frame) for frame in path_result["frames"]]
+        if not path_frames:
+            raise ValueError("Path-following evaluation returned no rendered frames")
+        aligned_path = _resample_frames(path_frames, num_frames, output_size)
+        _save_video(path_frames, episode_dir / "robot_path_following.mp4", fps)
+        three_way_frames = [
+            np.concatenate((reference_frame, generated_frame, path_frame), axis=1)
+            for reference_frame, generated_frame, path_frame in zip(
+                aligned_reference,
+                aligned_generated,
+                aligned_path,
+            )
+        ]
+        _save_video(three_way_frames, episode_dir / "side_by_side_with_path_following.mp4", fps)
+
+        actions = np.asarray(path_result["actions"], dtype=np.float32)
+        np.save(episode_dir / "path_actions.npy", actions)
+        path_metadata = {
+            **path_result["metrics"],
+            "rendered_frames": len(path_frames),
+            "action_shape": list(actions.shape),
+            "goal_frame_index": len(generated_native) - 1,
+            "goal_frame_strategy": "last",
+            "step_trace": path_result["trace"],
+        }
+        with (episode_dir / "path_following.json").open("w") as path_file:
+            json.dump(path_metadata, path_file, indent=2)
+        episode_result.update(
+            {
+                "path_following_success": path_metadata["success"],
+                "path_following_reward": path_metadata["reward"],
+                "path_following_success_distance": path_metadata["success_distance"],
+                "path_following_end_distance": path_metadata["end_distance"],
+                "path_following_seconds": path_metadata["path_following_seconds"],
+                "path_following_planning_calls": path_metadata["planning_calls"],
+                "path_following_steps": path_metadata["steps"],
+            }
+        )
+
     if lpips_metric is not None:
         distances = []
         with torch.inference_mode():

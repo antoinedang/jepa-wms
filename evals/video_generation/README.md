@@ -97,12 +97,51 @@ The folders follow the existing eval-plugin pattern rather than grouping everyth
 - `evals/video_generation/` contains reusable generation components. Prompt construction and model adapters live here so a future planner eval can use the same config and model code.
 - `evals/video_generation_compare/eval.py` is the plugin entry point. It initializes the data, environment, and model once, then aggregates episode results.
 - `evals/video_generation_compare/comparison.py` handles one paired episode: sample a demonstration, restore the simulator start, generate, align, score, and write media.
+- `evals/video_generation_path_planning/eval.py` composes the comparison with a separately configured world-model planner that follows the generated endpoint.
 - `configs/video_generation/robocasa_pnp.yaml` is the experiment definition; model settings belong in profile entries, while comparison/data settings stay outside those entries.
 
-This split keeps model inference independent of the RoboCasa comparison workflow and keeps the eval plugin compatible with the repository's normal launcher.
+This split keeps generation and task-planning settings independent while allowing the path-planning eval to reuse the same generator and comparison workflow.
 
 ## Outputs
 
 Each invocation creates a fresh UTC-timestamped run directory under `<folder>/<tag>/run_<timestamp>/`; existing runs are never reused. The resolved config is written there before dataset/model initialization, so even an interrupted run records its settings and `run_output_dir`. Any files directly under the older `<folder>/<tag>/` layout are from runs made before unique run directories were added. Each episode directory contains `conditioning.png` (the exact RGB image sent to the model), `generated_raw.mp4` (model frames before resizing or temporal alignment), the expert reference, aligned generated video, side-by-side video, and JSON metadata with frame shapes and RGB ranges. Inspect the conditioning image first. If it looks correct but `generated_raw.mp4` is already corrupted, suspect the model/prompt or model decoding. If the raw video looks reasonable but the aligned output does not, inspect the resize/alignment path. The run directory contains per-episode `metrics.csv`, an aggregate `summary.json`, and the resolved evaluation config. Metrics include mean pixel error, PSNR, and V-JEPA 2 video-embedding cosine distance; LPIPS remains separately optional.
 
-The V-JEPA 2 distance is a learned representation comparison, not a calibrated success score; it does not establish that generated frames are executable robot states or measure simulator task success. Generated-goal planner integration is a later step.
+The V-JEPA 2 distance is a learned representation comparison, not a calibrated success score; it does not establish that generated frames are executable robot states or measure simulator task success. The generated-goal RoboCasa eval separately reports simulator success for the path-following rollout.
+# Generated-goal RoboCasa path planning
+
+The `video_generation_path_planning` eval runs the existing video-generation
+comparison and then asks the world-model planner in a separate RoboCasa eval
+config to follow the last generated frame. The two source configurations remain
+independent: one controls generation and demonstration sampling, and the other
+controls the world model, planner, and RoboCasa task.
+
+Set `generation_config` and `planning_config` to those YAML files in a wrapper
+config, then run:
+
+```bash
+python -m evals.main \
+    --fname configs/evals/video_generation_path_planning/robocasa_pnp.yaml \
+    --debug
+```
+
+The supplied wrapper points to `configs/video_generation/robocasa_pnp.yaml`
+and the RoboCasa `place` planner config. Update either path to select another
+generation setup or task/planner setup. The task and subtask must match between
+the two configs; both must use RGB observations with the same channel-stacking
+setting.
+
+Each episode retains the generation comparison files and adds:
+
+- `robot_path_following.mp4`: rendered robot rollout while replanning toward
+  the generated goal image.
+- `side_by_side_with_path_following.mp4`: expert, generated video, and robot
+  rollout in three synchronized panels. The original two-panel
+  `side_by_side.mp4` is unchanged.
+- `path_actions.npy`, `path_following.json`, and the planner's usual
+  visualization/diagnostic outputs.
+
+The run also writes `path_metrics.csv` and adds path success, reward, endpoint
+distance, and planning time to `metrics.csv` and `summary.json`. The current
+goal-frame selection is isolated in `select_generated_goal_frame`; it uses the
+generated video's final frame, without adding intermediate-frame targets or
+per-step video regeneration.

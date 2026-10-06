@@ -1,0 +1,164 @@
+folder: ${JEPAWM_LOGS}/video_generation # Base directory for comparison outputs.
+tag: robocasa_pnp/wan22_ti2v_5b # Run name appended below folder; use a unique value for each config variant.
+eval_name: video_generation_compare # Eval plugin loaded by evals.scaffold.
+meta:
+  seed: 1 # Controls sampled demonstration order and per-episode generation seeds.
+  eval_episodes: 8 # Number of expert/generated pairs to compare.
+
+task_specification:
+  task: robocasa-PnPCounterTop # RoboCasa environment/task used to reconstruct demonstration states.
+  obs: rgb # Render pixel observations rather than proprioception-only observations.
+  obs_concat_channels: false # Keep time as a separate axis instead of concatenating frames into channels.
+  goal_source: dset # Required by the shared environment factory; this eval does not plan toward a goal.
+  goal_H: 80 # Nominal reference horizon in environment frames.
+  max_episode_steps: 80 # Maximum allowed simulator steps for this comparison environment.
+  num_frames: 1 # Number of RGB frames in each simulator observation stack.
+  num_proprios: 1 # Number of proprioception samples retained by the wrapper (not model conditioning).
+  img_size: 224 # Square render size used by the simulator and reference preprocessing.
+  env:
+    with_target: true # Build task target geometry/state in the environment.
+    with_velocity: true # Include velocity features in simulator observations where supported.
+    freeze_rand_vec: false # Allow normal RoboCasa randomization before restoring each demo state.
+    camera_name: robot0_leftview # Camera used for both simulator conditioning frames and dataset references.
+    manip_only: true # Use the 7D arm/gripper control interface when replay support is added.
+    custom_task: false # Use the standard RoboCasa task scene rather than a custom scene.
+    subtask: place # Segment of the demonstration to sample and text prompt to describe.
+    sample_subtask_slice: true # Ask the RoboCasa trajectory dataset for frames belonging to this subtask.
+    reach_threshold: 0.2 # RoboCasa reach success threshold in meters.
+    place_threshold: 0.15 # RoboCasa placement success threshold in meters.
+
+model_kwargs:
+  data:
+    dataset_type: custom # Use the repository's custom trajectory-dataset loader.
+    datasets: [Robocasa] # Source used only for expert references and simulator metadata in this comparison.
+    datasets_weights: # Leave empty to use the dataset loader's default weighting.
+    img_size: 224 # Dataset transform size; should match task_specification.img_size.
+    validation:
+      val_datasets: [Robocasa] # Select RoboCasa validation trajectories for the reference set.
+      val_dataset_camera_views: [robot0_leftview] # Dataset camera aligned with the simulator camera above.
+    loader:
+      batch_size: 1 # Required by the shared data initializer; this eval samples trajectories directly.
+    custom:
+      split_ratio: 0.0 # Keep all selected trajectories on the validation/reference side.
+      num_hist: 0 # No history frames are needed for task-conditioned video generation.
+      num_pred: 1 # Minimal prediction setting required by the shared trajectory loader.
+      frameskip: 1 # Use each adjacent environment frame when loading trajectory references.
+      action_skip: 1 # Keep action indexing aligned with environment-frame indexing.
+      filter_first_episodes: 100 # Maximum demonstrations per task loaded by the dataset.
+      filter_tasks: [PnPCounterTop] # Restrict the dataset to the environment task above.
+      output_rcasa_info: true # Preserve model XML and episode metadata needed to restore simulator states.
+      output_rcasa_state: true # Load simulator states used to initialize paired comparisons.
+      custom_teleop_dset: true # Read custom teleoperation HDF5 files under JEPAWM_DSET/robocasa.
+  data_aug:
+    # ImageNet normalization used by the dataset transform; inverse transform creates display frames.
+    normalize:
+      - [0.485, 0.456, 0.406]
+      - [0.229, 0.224, 0.225]
+
+video_generation:
+  model:
+    backend: diffusers # Backend adapter; model weights load lazily on first generation request.
+    profile: wan22_ti2v_5b # Default key under profiles; CLI can override with --video-model-profile.
+    # Optional top-level overrides (for example device: cuda:0) apply to the selected profile.
+    profiles:
+      wan22_ti2v_5b:
+        family: wan_i2v # Selects the Diffusers pipeline call convention.
+        model_id: Wan-AI/Wan2.2-TI2V-5B-Diffusers # Hugging Face model repository or local Diffusers directory.
+        dtype: bfloat16 # Torch weight/inference precision.
+        cpu_offload: true # Offload model modules between CPU/GPU to reduce peak accelerator memory.
+        width: 480 # Generated frame width in pixels.
+        height: 480 # Generated frame height in pixels.
+        num_frames: 49 # Generated clip length; model families may constrain valid frame counts.
+        num_inference_steps: 30 # Denoising iterations; higher values generally cost more time.
+        guidance_scale: 5.0 # Strength of text-prompt guidance.
+        negative_prompt: blurry, flickering, morphing objects, discontinuous motion # Undesired visual/motion traits.
+      wan22_i2v_a14b:
+        family: wan_i2v
+        model_id: Wan-AI/Wan2.2-I2V-A14B-Diffusers
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 49
+        num_inference_steps: 30
+        guidance_scale: 5.0
+        negative_prompt: blurry, flickering, morphing objects, discontinuous motion
+      ltx_video_098:
+        family: ltx_i2v
+        model_id: Lightricks/LTX-Video-0.9.8-dev
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 49
+        num_inference_steps: 30
+        guidance_scale: 5.0
+        negative_prompt: blurry, flickering, morphing objects, discontinuous motion
+      svd:
+        family: svd_i2v
+        model_id: stabilityai/stable-video-diffusion-img2vid-xt
+        dtype: float16
+        cpu_offload: true
+        cpu_offload_mode: sequential
+        width: 576
+        height: 576
+        num_frames: 14
+        num_inference_steps: 20
+        min_guidance_scale: 1.0
+        max_guidance_scale: 3.0
+        motion_bucket_id: 127
+        noise_aug_strength: 0.02
+        decode_chunk_size: 2
+      cogvideox_5b_i2v:
+        family: cogvideox_i2v
+        model_id: THUDM/CogVideoX-5b-I2V
+        dtype: bfloat16
+        cpu_offload: true
+        cpu_offload_mode: sequential
+        vae_slicing: true
+        vae_tiling: true
+        width: 720
+        height: 480
+        num_frames: 49
+        num_inference_steps: 30
+        guidance_scale: 6.0
+        negative_prompt: blurry, flickering, morphing objects, discontinuous motion
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera # Robot and camera context.
+    # Available template fields: task, task_name, task_description, subtask, subtask_description, robot_description.
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}. The robot moves the {object_description} with its
+      gripper using smooth, physically plausible motion. The robot, object, and scene
+      remain consistent; nothing teleports or morphs.
+    # These third-person descriptions are substituted into the prompt, not phrased as commands.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and ends on a visibly clear spot
+        on the same countertop, at least 10 cm from its starting position. No exact target
+        spot is marked.
+    subtask_descriptions:
+      reach: The gripper approaches the {object_description} without moving it.
+      pick: The gripper closes around the {object_description} and lifts it clear of the counter; it is not pushed or slid.
+      place: The robot carries the already grasped {object_description} to the clear counter spot, lowers it until supported, releases it, and withdraws the gripper.
+      reach-pick: The gripper approaches and grasps the {object_description}, then lifts it clear of the counter.
+      pick-place: The robot grasps and lifts the {object_description}, carries it while holding it, then lowers and releases it on the clear counter spot.
+      reach-pick-place: The robot approaches and grasps the {object_description}, lifts it clear, carries it while holding it, then lowers and releases it on the clear counter spot.
+
+comparison:
+  filter_first_episodes: 100 # Cap demonstrations loaded for this run; also set in custom dataset options above.
+  sample_attempts: 100 # Attempts to find a demonstration containing the requested subtask.
+  output_size: [224, 224] # Width/height for aligned videos and frame metrics.
+  fps: 16 # Playback rate written to output MP4s; does not change model sampling.
+  metrics:
+    lpips: false # Also compute learned perceptual distance; requires loading the LPIPS metric network.
+    vjepa2_embedding:
+      enabled: true # Compute clip-level cosine distance with a pretrained V-JEPA 2-family video encoder.
+      hub_repo: facebookresearch/vjepa2 # Torch Hub repo; its code is reused from the local Hub cache.
+      hub_model: vjepa2_1_vit_base_384 # Smaller V-JEPA 2.1 ViT-Base backbone; see README for other matched options.
+      pretrained: true # Load weights from checkpoint_url; the checkpoint is cached locally after its first download.
+      local_checkpoint: null # Optional matching-version local checkpoint path; used only if this file exists.
+      checkpoint_url: https://dl.fbaipublicfiles.com/vjepa2/vjepa2_1_vitb_dist_vitG_384.pt # Public V-JEPA 2.1 ViT-Base-384 distilled weights.
+      checkpoint_key: ema_encoder # EMA encoder weights in this V-JEPA 2.1 distilled checkpoint.
+      image_size: 384 # V-JEPA 2.1 input resolution; set to 256 with the V-JEPA 2.0 override.
+      num_frames: 16 # Uniformly sample this many frames per video; must be even for tubelet size 2.
