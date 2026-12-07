@@ -80,11 +80,12 @@ def _frame_metrics(reference, generated):
     return mse, psnr
 
 
-def select_generated_goal_frame(generated_frames):
-    """Choose the generated image that the path planner should target."""
-    if not generated_frames:
-        raise ValueError("Video generation returned no frames")
-    return generated_frames[-1]
+def select_generated_goal_frame(generated_frames, look_ahead=-1):
+    """Choose the generated image that the path planner should target first."""
+    from evals.video_generation.goal_schedule import select_generated_goal_frame as _select
+
+    frame, _index = _select(generated_frames, look_ahead=look_ahead)
+    return frame
 
 
 def _sample_robocasa_trajectory(dataset, rng, subtask, max_attempts):
@@ -132,6 +133,7 @@ def compare_episode(
     vjepa2_metric=None,
     metric_device="cpu",
     path_follow_callback=None,
+    generated_goal_config=None,
 ):
     trajectory_index, observations, states, episode_info = _sample_robocasa_trajectory(
         dataset,
@@ -208,12 +210,23 @@ def compare_episode(
         "endpoint_psnr_db": frame_mse_psnr[-1][1],
     }
     if path_follow_callback is not None:
-        generated_goal_frame = select_generated_goal_frame(generated_native)
+        from evals.video_generation.goal_schedule import (
+            resolve_generated_goal_config,
+            select_generated_goal_frame as select_goal_with_index,
+        )
+
+        goal_cfg = resolve_generated_goal_config(generated_goal_config)
+        generated_goal_frame, initial_goal_index = select_goal_with_index(
+            generated_native,
+            look_ahead=goal_cfg["look_ahead"],
+        )
         Image.fromarray(generated_goal_frame).save(episode_dir / "generated_goal.png")
         path_result = path_follow_callback(
             initial_state=states[0],
             episode_info=episode_info,
             generated_goal_frame=generated_goal_frame,
+            generated_frames=generated_native,
+            generated_goal_config=goal_cfg,
             episode_seed=episode_seed,
             trajectory_index=trajectory_index,
         )
@@ -234,12 +247,16 @@ def compare_episode(
 
         actions = np.asarray(path_result["actions"], dtype=np.float32)
         np.save(episode_dir / "path_actions.npy", actions)
+        schedule_meta = path_result.get("generated_goal_schedule") or {}
         path_metadata = {
             **path_result["metrics"],
             "rendered_frames": len(path_frames),
             "action_shape": list(actions.shape),
-            "goal_frame_index": len(generated_native) - 1,
-            "goal_frame_strategy": "last",
+            "goal_frame_index": int(schedule_meta.get("final_goal_idx", initial_goal_index)),
+            "initial_goal_frame_index": int(initial_goal_index),
+            "goal_frame_strategy": "look_ahead",
+            "generated_goal": goal_cfg,
+            "generated_goal_schedule": schedule_meta,
             "step_trace": path_result["trace"],
         }
         with (episode_dir / "path_following.json").open("w") as path_file:

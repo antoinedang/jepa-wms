@@ -1,0 +1,12 @@
+# Look-ahead example: target 20 generated frames ahead; advance when close in WM space.
+eval_name: video_generation_path_planning
+folder: ${JEPAWM_LOGS}/video_generation_eval
+generation_config: configs/video_generation/robocasa_pnp.yaml
+planning_config: configs/evals/video_generation_path_planning/robocasa_pnp_planning_smoke.yaml
+generated_goal:
+  look_ahead: 20
+  advance_when_close: true
+  close_threshold: 0.5
+meta:
+  seed: 1
+  eval_episodes: 1
