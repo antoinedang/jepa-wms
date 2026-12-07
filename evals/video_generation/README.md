@@ -22,12 +22,12 @@ python -m evals.main \
 	--debug \
 	--eval-episodes 1 \
 	--video-model-profile svd \
-	--folder "$JEPAWM_LOGS/video_generation/smoke"
+	--folder "$JEPAWM_LOGS/video_generation_eval"
 ```
 
 ### 2. Fixed-Seed Model Comparison
 
-Run all three configured profiles over the same eight sampled episodes. The config seed and dataset sampling settings stay fixed; each profile writes to its own output directory.
+Run all three configured profiles over the same eight sampled episodes. The config seed and dataset sampling settings stay fixed; each profile writes under its own model directory.
 
 ```bash
 for profile in wan22_ti2v_5b wan22_i2v_a14b ltx_video_098; do
@@ -36,7 +36,7 @@ for profile in wan22_ti2v_5b wan22_i2v_a14b ltx_video_098; do
 		--debug \
 		--eval-episodes 8 \
 		--video-model-profile "$profile" \
-		--folder "$JEPAWM_LOGS/video_generation/model_sweep/$profile"
+		--folder "$JEPAWM_LOGS/video_generation_eval"
 done
 ```
 
@@ -56,7 +56,7 @@ python -m evals.main \
 	--debug \
 	--eval-episodes 1 \
 	--video-model-profile cogvideox_5b_i2v \
-	--folder "$JEPAWM_LOGS/video_generation/cogvideox-smoke"
+	--folder "$JEPAWM_LOGS/video_generation_eval"
 ```
 
 This is a substantial size jump from SVD XT, not a small step. The profile enables sequential CPU offload and VAE slicing/tiling, but generation may be slow and still exceed a constrained WSL memory limit. Keep `svd` as the quick visual sanity check.
@@ -73,15 +73,15 @@ for subtask in reach pick place; do
 		--eval-episodes 8 \
 		--video-model-profile wan22_ti2v_5b \
 		--video-subtask "$subtask" \
-		--folder "$JEPAWM_LOGS/video_generation/subtasks/$subtask"
+		--folder "$JEPAWM_LOGS/video_generation_eval"
 done
 ```
 
 ### 4. Prompt Ablation
 
-Copy `configs/video_generation/robocasa_pnp.yaml` for each prompt variant. Change only `video_generation.prompt.prompt_template` and give each copy a distinct `tag`; keep the profile, seed, episode count, and subtask fixed. Launch each copy with `--fname path/to/prompt_variant.yaml`. For example, compare the default action-oriented prompt with a shorter instruction that names only the target manipulation.
+Copy `configs/video_generation/robocasa_pnp.yaml` for each prompt variant. Change only `video_generation.prompt.prompt_template`; keep the profile, seed, episode count, and subtask fixed. Launch each copy with `--fname path/to/prompt_variant.yaml`. Each invocation receives a unique timestamped run directory under the selected model. For example, compare the default action-oriented prompt with a shorter instruction that names only the target manipulation.
 
-The launcher also accepts `--video-model-profile` and `--video-subtask` overrides, so model and stage sweeps do not require editing the base YAML. Selecting a model profile also replaces the profile suffix in `tag` (or appends it to a custom tag), keeping run names aligned with the selected model. Other generation settings (resolution, frame count, inference steps, guidance, negative prompt, dtype, and offload) are controlled by the selected profile in the YAML.
+The launcher also accepts `--video-model-profile` and `--video-subtask` overrides, so model and stage sweeps do not require editing the base YAML. The selected profile names the model directory; other generation settings (resolution, frame count, inference steps, guidance, negative prompt, dtype, and offload) are controlled by the profile in the YAML.
 
 The profile list is an initial set of general video-generation candidates, not a ranking or a claim that any one is best for robot manipulation. Compare identical sampled simulator starts and seeds across profiles. The YAML controls prompt construction and optional LPIPS calculation.
 
@@ -104,7 +104,7 @@ This split keeps generation and task-planning settings independent while allowin
 
 ## Outputs
 
-Each invocation creates a fresh UTC-timestamped run directory under `<folder>/<tag>/run_<timestamp>/`; existing runs are never reused. The resolved config is written there before dataset/model initialization, so even an interrupted run records its settings and `run_output_dir`. Any files directly under the older `<folder>/<tag>/` layout are from runs made before unique run directories were added. Each episode directory contains `conditioning.png` (the exact RGB image sent to the model), `generated_raw.mp4` (model frames before resizing or temporal alignment), the expert reference, aligned generated video, side-by-side video, and JSON metadata with frame shapes and RGB ranges. Inspect the conditioning image first. If it looks correct but `generated_raw.mp4` is already corrupted, suspect the model/prompt or model decoding. If the raw video looks reasonable but the aligned output does not, inspect the resize/alignment path. The run directory contains per-episode `metrics.csv`, an aggregate `summary.json`, and the resolved evaluation config. Metrics include mean pixel error, PSNR, and V-JEPA 2 video-embedding cosine distance; LPIPS remains separately optional.
+Each invocation creates a fresh UTC-timestamped run directory at `<folder>/<model-or-gen_model>/run_<timestamp>/`; existing runs are never reused. The standard comparison uses the selected video model, and generation-to-path-planning uses the selected generator model, both directly under `logs/video_generation_eval/<model-or-gen_model>/run_<timestamp>/`. The model directory name is the selected profile (or model ID when no profile is configured). The resolved config is written there before dataset/model initialization, so even an interrupted run records its settings and `run_output_dir`. Each episode directory contains `conditioning.png` (the exact RGB image sent to the model), `generated_raw.mp4` (model frames before resizing or temporal alignment), the expert reference, aligned generated video, side-by-side video, and JSON metadata with frame shapes and RGB ranges. Inspect the conditioning image first. If it looks correct but `generated_raw.mp4` is already corrupted, suspect the model/prompt or model decoding. If the raw video looks reasonable but the aligned output does not, inspect the resize/alignment path. The run directory contains per-episode `metrics.csv`, an aggregate `summary.json`, and the resolved evaluation config. Metrics include mean pixel error, PSNR, and V-JEPA 2 video-embedding cosine distance; LPIPS remains separately optional.
 
 The V-JEPA 2 distance is a learned representation comparison, not a calibrated success score; it does not establish that generated frames are executable robot states or measure simulator task success. The generated-goal RoboCasa eval separately reports simulator success for the path-following rollout.
 # Generated-goal RoboCasa path planning
@@ -129,6 +129,20 @@ and the RoboCasa `place` planner config. Update either path to select another
 generation setup or task/planner setup. The task and subtask must match between
 the two configs; both must use RGB observations with the same channel-stacking
 setting.
+
+For a much quicker planning smoke test, use the separate one-episode wrapper:
+
+```bash
+python -m evals.main \
+    --fname configs/evals/video_generation_path_planning/robocasa_pnp_smoke.yaml \
+    --debug
+```
+
+It uses SVD for generation and layers
+`robocasa_pnp_planning_smoke.yaml` over the paper planner config. The smoke
+planner limits CEM to 2 iterations and 4 samples, stops after 12 environment
+steps (or success), and disables optional plotting. This is for checking the
+end-to-end pipeline, not for measuring task performance.
 
 Each episode retains the generation comparison files and adds:
 

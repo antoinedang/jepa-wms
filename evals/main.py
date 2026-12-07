@@ -119,12 +119,6 @@ def process_main(args, rank, fname, world_size, devices):
                         f"available profiles: {', '.join(profiles)}"
                     )
                 model_cfg["profile"] = args.video_model_profile
-                tag = params.get("tag", "")
-                tag_parent, separator, tag_suffix = tag.rpartition("/")
-                if tag_suffix in profiles:
-                    params["tag"] = f"{tag_parent}{separator}{args.video_model_profile}"
-                else:
-                    params["tag"] = f"{tag.rstrip('/')}/{args.video_model_profile}" if tag else args.video_model_profile
         if args.video_subtask:
             if params.get("eval_name") == "video_generation_path_planning":
                 params["video_subtask"] = args.video_subtask

@@ -217,7 +217,7 @@ class PlanEvaluator:
                 and self.cfg.task_specification.succ_def == "simu"
             ):
                 success = infos[-1]["success"]
-                if str(self.cfg.task_specification).startswith("robocasa-"):
+                if self.cfg.task_specification.task.startswith("robocasa-"):
                     state_dist = infos[-1]["hand_obj_dist"]
                 else:
                     state_dist = np.linalg.norm(self.state_g - infos[-1]["state"])

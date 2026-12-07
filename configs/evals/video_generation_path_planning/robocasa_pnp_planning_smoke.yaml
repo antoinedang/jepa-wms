@@ -1,0 +1,15 @@
+# Fast planning overrides layered on the paper RoboCasa place config.
+base_config: ../simu_env_planning/rcasa_custom/jepa-wm/place_L2_cem_sourcedset_H3_nas1_maxnorm005_scaleact_repeat5_fskip5_max60_ctxt2.yaml
+meta:
+  eval_episodes: 1
+logging:
+  optional_plots: false
+  tqdm_silent: false
+task_specification:
+  done_at_succ: true
+  max_episode_steps: 12
+planner:
+  iterations: 2
+  num_samples: 4
+  num_elites: 2
+  decode_each_iteration: false

@@ -7,6 +7,7 @@ from evals.video_generation_compare.comparison import (
     _frame_metrics,
     _resample_frames,
     create_unique_run_dir,
+    model_output_name,
 )
 from evals.video_generation_compare.metrics import VJEPA2VideoEmbeddingMetric
 
@@ -65,6 +66,11 @@ def test_each_eval_gets_a_new_run_directory(tmp_path):
     assert second_run.is_dir()
 
 
+def test_model_output_directory_uses_profile_or_safe_model_id():
+    assert model_output_name({"profile": "wan22_ti2v_5b"}) == "wan22_ti2v_5b"
+    assert model_output_name({"model_id": "org/model-name"}) == "org_model-name"
+
+
 def test_vjepa2_video_metric_distinguishes_different_clip_embeddings():
     class MeanColorEncoder(torch.nn.Module):
         def forward(self, video):
@@ -80,4 +86,3 @@ def test_vjepa2_video_metric_distinguishes_different_clip_embeddings():
 
     assert metric.distance(expert, expert) < 1e-6
     assert metric.distance(expert, generated) > 0.9
-

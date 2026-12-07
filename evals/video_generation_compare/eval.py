@@ -12,7 +12,7 @@ from omegaconf import OmegaConf
 from evals.simu_env_planning.envs.init import make_env
 from evals.utils import make_datasets
 from evals.video_generation.generator import create_generator, resolve_model_config
-from evals.video_generation_compare.comparison import compare_episode, create_unique_run_dir
+from evals.video_generation_compare.comparison import compare_episode, create_unique_run_dir, model_output_name
 from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
 from src.utils.yaml_utils import expand_env_vars
 
@@ -75,7 +75,8 @@ def _save_results(output_dir, results):
 def main(args_eval, resume_preempt=False):
     args_eval = expand_env_vars(args_eval)
     cfg = OmegaConf.create(args_eval)
-    output_dir = create_unique_run_dir(Path(cfg.folder) / cfg.tag)
+    model_name = model_output_name(OmegaConf.to_container(cfg.video_generation.model, resolve=True))
+    output_dir = create_unique_run_dir(Path(cfg.folder) / model_name)
     cfg.run_output_dir = str(output_dir)
     with (output_dir / "config.yaml").open("w") as config_file:
         OmegaConf.save(cfg, config_file)

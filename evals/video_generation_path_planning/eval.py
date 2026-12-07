@@ -16,7 +16,12 @@ from evals.simu_env_planning.planning.gc_agent import GC_Agent
 from evals.simu_env_planning.planning.plan_evaluator import PlanEvaluator
 from evals.utils import make_datasets
 from evals.video_generation.generator import create_generator, resolve_model_config
-from evals.video_generation_compare.comparison import compare_episode, create_unique_run_dir, to_rgb_image
+from evals.video_generation_compare.comparison import (
+    compare_episode,
+    create_unique_run_dir,
+    model_output_name,
+    to_rgb_image,
+)
 from evals.video_generation_compare.eval import _initialize_lpips, _save_results
 from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
 from src.utils.yaml_utils import expand_env_vars
@@ -31,7 +36,15 @@ def _load_config(config_path):
     if not path.is_file():
         raise FileNotFoundError(f"Evaluation config does not exist: {path}")
     raw_config = OmegaConf.to_container(OmegaConf.load(path), resolve=False)
-    return OmegaConf.create(expand_env_vars(raw_config))
+    base_config_path = raw_config.pop("base_config", None)
+    config = OmegaConf.create(expand_env_vars(raw_config))
+    if base_config_path is None:
+        return config
+
+    base_path = Path(base_config_path).expanduser()
+    if not base_path.is_absolute():
+        base_path = path.parent / base_path
+    return OmegaConf.merge(_load_config(base_path), config)
 
 
 def _validate_configs(generation_cfg, planning_cfg):
@@ -97,7 +110,7 @@ def _initialize_planner(planning_cfg, output_dir):
     planning_cfg.work_dir.mkdir(parents=True, exist_ok=True)
     planning_cfg.rank = 0
     planning_cfg.world_size = 1
-    planning_cfg.device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    planning_cfg.device = "cuda:0" if torch.cuda.is_available() else "cpu"
     planning_cfg.local_seed = int(planning_cfg.meta.seed)
     planning_cfg = parse_cfg(planning_cfg)
 
@@ -178,14 +191,8 @@ def main(args_eval, resume_preempt=False):
     generation_cfg.task_specification.multitask = False
 
     output_folder = wrapper_cfg.get("folder", generation_cfg.get("folder"))
-    output_tag = wrapper_cfg.get("tag", generation_cfg.get("tag", "robocasa_path_planning"))
-    if profile_name is not None and wrapper_cfg.get("tag") is None:
-        tag_parent, separator, tag_suffix = str(output_tag).rpartition("/")
-        if tag_suffix in generation_cfg.video_generation.model.profiles:
-            output_tag = f"{tag_parent}{separator}{profile_name}"
-        else:
-            output_tag = f"{str(output_tag).rstrip('/')}/{profile_name}"
-    output_dir = create_unique_run_dir(Path(output_folder) / output_tag)
+    generation_model = OmegaConf.to_container(generation_cfg.video_generation.model, resolve=True)
+    output_dir = create_unique_run_dir(Path(output_folder) / model_output_name(generation_model))
     for name, config in (
         ("wrapper_config", wrapper_cfg),
         ("generation_config", generation_cfg),

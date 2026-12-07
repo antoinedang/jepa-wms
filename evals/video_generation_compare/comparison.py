@@ -1,6 +1,7 @@
 """Episode sampling, video alignment, and artifacts for comparison evals."""
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -27,6 +28,14 @@ def create_unique_run_dir(base_dir):
             run_dir = base_dir / f"run_{timestamp}_{collision}"
         else:
             return run_dir
+
+
+def model_output_name(model_config):
+    """Return a filesystem-safe name for a configured video model."""
+    model_name = model_config.get("profile") or model_config.get("model_id")
+    if not model_name:
+        raise ValueError("Video-generation model config must define profile or model_id")
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(model_name).strip("/"))
 
 
 def to_rgb_image(frame):

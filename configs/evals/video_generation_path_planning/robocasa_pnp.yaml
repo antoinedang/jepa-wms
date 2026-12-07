@@ -1,6 +1,7 @@
 eval_name: video_generation_path_planning
+folder: ${JEPAWM_LOGS}/video_generation_eval
 generation_config: configs/video_generation/robocasa_pnp.yaml
-planning_config: configs/evals/simu_env_planning/rcasa_custom/jepa-wm/place_L2_cem_sourcedset_H3_nas1_maxnorm005_scaleact_repeat5_fskip5_max60_ctxt2.yaml
+planning_config: configs/evals/video_generation_path_planning/robocasa_pnp_planning_smoke.yaml
 meta:
   seed: 1
-  eval_episodes: 8
+  eval_episodes: 1

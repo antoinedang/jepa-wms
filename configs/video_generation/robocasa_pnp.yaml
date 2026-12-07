@@ -1,5 +1,4 @@
-folder: ${JEPAWM_LOGS}/video_generation # Base directory for comparison outputs.
-tag: robocasa_pnp/wan22_ti2v_5b # Run name appended below folder; use a unique value for each config variant.
+folder: ${JEPAWM_LOGS}/video_generation_eval # Base directory; runs are grouped by model.
 eval_name: video_generation_compare # Eval plugin loaded by evals.scaffold.
 meta:
   seed: 1 # Controls sampled demonstration order and per-episode generation seeds.
@@ -58,7 +57,7 @@ model_kwargs:
 video_generation:
   model:
     backend: diffusers # Backend adapter; model weights load lazily on first generation request.
-    profile: wan22_ti2v_5b # Default key under profiles; CLI can override with --video-model-profile.
+    profile: cogvideox_5b_i2v # Default key under profiles; CLI can override with --video-model-profile.
     # Optional top-level overrides (for example device: cuda:0) apply to the selected profile.
     profiles:
       wan22_ti2v_5b:
