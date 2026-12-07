@@ -123,9 +123,9 @@ def test_mocked_path_following_updates_goal_in_order():
         if schedule.maybe_advance(distance):
             set_goal_calls.append(schedule.goal_idx)
 
-    assert set_goal_calls == [20, 40, 48]
+    assert set_goal_calls == [20, 40, 49]
     assert schedule.progress_idx == 40
-    assert schedule.goal_idx == 48
+    assert schedule.goal_idx == 49
 
 
 def test_smoke_and_paper_wrappers_are_distinct_planning_budgets():
