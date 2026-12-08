@@ -1,0 +1,93 @@
+# Minimal laptop/WSL smoke: SVD only, no V-JEPA2 embedding metric, 1 episode.
+folder: ${JEPAWM_LOGS}/video_generation_eval
+eval_name: video_generation_compare
+meta:
+  seed: 1
+  eval_episodes: 1
+task_specification:
+  task: robocasa-PnPCounterTop
+  obs: rgb
+  obs_concat_channels: false
+  goal_source: dset
+  goal_H: 80
+  max_episode_steps: 80
+  num_frames: 1
+  num_proprios: 1
+  img_size: 224
+  env:
+    with_target: true
+    with_velocity: true
+    freeze_rand_vec: false
+    camera_name: robot0_leftview
+    manip_only: true
+    custom_task: false
+    subtask: place
+    sample_subtask_slice: true
+    reach_threshold: 0.2
+    place_threshold: 0.15
+model_kwargs:
+  data:
+    dataset_type: custom
+    datasets: [Robocasa]
+    datasets_weights:
+    img_size: 224
+    validation:
+      val_datasets: [Robocasa]
+      val_dataset_camera_views: [robot0_leftview]
+    loader:
+      batch_size: 1
+    custom:
+      split_ratio: 0.0
+      num_hist: 0
+      num_pred: 1
+      frameskip: 1
+      action_skip: 1
+      filter_first_episodes: 20
+      filter_tasks: [PnPCounterTop]
+      output_rcasa_info: true
+      output_rcasa_state: true
+      custom_teleop_dset: true
+  data_aug:
+    normalize:
+      - [0.485, 0.456, 0.406]
+      - [0.229, 0.224, 0.225]
+video_generation:
+  model:
+    backend: diffusers
+    profile: svd
+    profiles:
+      svd:
+        family: svd_i2v
+        model_id: stabilityai/stable-video-diffusion-img2vid-xt
+        dtype: float16
+        cpu_offload: true
+        cpu_offload_mode: sequential
+        width: 576
+        height: 576
+        num_frames: 14
+        num_inference_steps: 12
+        min_guidance_scale: 1.0
+        max_guidance_scale: 3.0
+        motion_bucket_id: 127
+        noise_aug_strength: 0.02
+        decode_chunk_size: 1
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and ends on a clear spot
+        on the same countertop.
+    subtask_descriptions:
+      place: The robot places the already grasped {object_description} on the counter.
+comparison:
+  filter_first_episodes: 20
+  sample_attempts: 50
+  output_size: [224, 224]
+  fps: 8
+  metrics:
+    lpips: false
+    vjepa2_embedding:
+      enabled: false
