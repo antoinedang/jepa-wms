@@ -151,3 +151,12 @@ Each episode retains the generation comparison files and adds:
 
 The run also writes `path_metrics.csv` and adds path success, reward, endpoint
 distance, and planning time to `metrics.csv` and `summary.json`.
+
+## RunPod
+
+Paper-budget wrapper (portable checkpoint via `${JEPAWM_CKPT}`):
+
+`configs/evals/video_generation_path_planning/robocasa_pnp_runpod.yaml`
+
+Parent-repo helpers (Network Volume + cached conda env): `docs/runpod.md`,
+`scripts/runpod_bootstrap.sh`, `scripts/runpod_run_eval.sh`.

@@ -21,7 +21,7 @@ logging:
   optional_plots: true
 model_kwargs:
   module_name: app.vjepa_wm.modelcustom.simu_env_planning.vit_enc_preds
-  checkpoint: /mnt/c/Users/antoi/Documents/Projects/Git/jepa-imagine/jepa_wm_droid.pth.tar
+  checkpoint: ${JEPAWM_CKPT}/jepa_wm_droid.pth.tar
   pretrain_kwargs:
     grid_size: 16
     tubelet_size_enc: 1

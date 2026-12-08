@@ -1,0 +1,6 @@
+# Paper place CEM planner with portable checkpoint path for RunPod / shared volumes.
+base_config: ../simu_env_planning/rcasa_custom/jepa-wm/place_L2_cem_sourcedset_H3_nas1_maxnorm005_scaleact_repeat5_fskip5_max60_ctxt2.yaml
+model_kwargs:
+  # Prefer a volume-local copy placed by scripts/runpod_bootstrap.sh.
+  # Override with --checkpoint if needed.
+  checkpoint: ${JEPAWM_CKPT}/jepa_wm_droid.pth.tar

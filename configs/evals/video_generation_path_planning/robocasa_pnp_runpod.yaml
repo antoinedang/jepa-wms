@@ -1,0 +1,9 @@
+# RunPod / paper-budget wrapper: full place CEM + generated goals.
+# Override the video model with --video-model-profile (e.g. wan22_ti2v_5b).
+eval_name: video_generation_path_planning
+folder: ${JEPAWM_LOGS}/video_generation_eval
+generation_config: configs/video_generation/robocasa_pnp.yaml
+planning_config: configs/evals/video_generation_path_planning/robocasa_pnp_planning_runpod.yaml
+meta:
+  seed: 1
+  eval_episodes: 8
