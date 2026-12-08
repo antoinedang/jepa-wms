@@ -136,7 +136,7 @@ python -m evals.main \
 
 - `look_ahead: -1` — always the last generated frame (legacy behavior; no advancement)
 - `look_ahead: N` — goal is `progress_idx + N` in generated-frame index space (clamped)
-- `advance_when_close: true` — when current obs encoding is within `close_threshold` of the goal frame encoding, advance progress and retarget
+- `advance_when_close: true` — when the active planner objective cost (same as CEM: L2 / L1 / cosine) of the current obs vs the goal frame is below `close_threshold`, advance progress and retarget
 
 Prompt ablations: copy `configs/video_generation/prompts/robocasa_pnp_default.yaml`, change only prompt fields, point the wrapper `generation_config` at that file. Keep seed, profile, episodes, and subtask fixed.
 

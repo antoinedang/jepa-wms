@@ -6,6 +6,7 @@ planning_config: configs/evals/video_generation_path_planning/robocasa_pnp_plann
 generated_goal:
   look_ahead: 20
   advance_when_close: true
+  # Same units as planner.planning_objective (L2 = mean squared emb. distance for place configs).
   close_threshold: 0.5
 meta:
   seed: 1

@@ -59,22 +59,19 @@ def _goal_obs_from_rgb_frame(init_obs, frame, cfg):
 
 
 def _representation_distance_to_goal(agent, obs, cfg):
-    """Mean squared distance between current obs encoding and the active goal encoding."""
+    """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
+    if agent.objective is None:
+        raise RuntimeError("GC_Agent objective is not set; call set_goal before measuring goal distance")
     current = prepare_obs(cfg.task_specification.obs, obs)
     if isinstance(current, torch.Tensor):
         current = current.unsqueeze(0).to(agent.device)
     else:
-        current = current.clone().to(agent.device)
-        current = current.unsqueeze(0)
+        current = current.clone().to(agent.device).unsqueeze(0)
+    # encode → (B, ...); objective expects (T, B, ...) like planner rollouts / episode_plot_utils
     current_enc = agent.model.encode(current, act=False)
-    target = agent.goal_state_enc
-    if isinstance(current_enc, TensorDict) and isinstance(target, TensorDict):
-        visual = (target["visual"] - current_enc["visual"]).pow(2).mean()
-        if "proprio" in target.keys() and "proprio" in current_enc.keys():
-            proprio = (target["proprio"] - current_enc["proprio"]).pow(2).mean()
-            return float((visual + proprio).item())
-        return float(visual.item())
-    return float((target - current_enc).pow(2).mean().item())
+    timed_enc = current_enc.unsqueeze(0)
+    cost = agent.objective(timed_enc, None, keepdims=False)
+    return float(cost.reshape(-1)[0].item())
 
 
 class PlanEvaluator:
