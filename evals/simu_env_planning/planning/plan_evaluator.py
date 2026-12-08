@@ -36,6 +36,44 @@ from src.utils.logging import get_logger
 log = get_logger(__name__)
 
 
+def _goal_obs_from_rgb_frame(init_obs, frame, cfg):
+    """Build a planner goal observation that matches ``init_obs`` shape from an RGB frame."""
+    generated_goal = Image.fromarray(np.asarray(frame)).convert("RGB")
+    generated_goal = generated_goal.resize(
+        (cfg.task_specification.img_size, cfg.task_specification.img_size),
+        Image.Resampling.BICUBIC,
+    )
+    goal_frame = torch.from_numpy(np.asarray(generated_goal).copy()).permute(2, 0, 1)
+    initial_visual = init_obs["visual"]
+    if cfg.task_specification.obs_concat_channels:
+        if initial_visual.ndim != 3 or initial_visual.shape[0] % 3:
+            raise ValueError("Expected concatenated RGB channels in the initial RoboCasa observation")
+        goal_visual = torch.cat([goal_frame] * (initial_visual.shape[0] // 3), dim=0)
+    else:
+        if initial_visual.ndim != 4:
+            raise ValueError("Expected [T,C,H,W] initial RoboCasa observations")
+        goal_visual = goal_frame.unsqueeze(0).expand(initial_visual.shape[0], -1, -1, -1).clone()
+    goal_obs = init_obs.clone()
+    goal_obs["visual"] = goal_visual
+    return goal_obs
+
+
+def _representation_distance_to_goal(agent, obs, cfg):
+    """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
+    if agent.objective is None:
+        raise RuntimeError("GC_Agent objective is not set; call set_goal before measuring goal distance")
+    current = prepare_obs(cfg.task_specification.obs, obs)
+    if isinstance(current, torch.Tensor):
+        current = current.unsqueeze(0).to(agent.device)
+    else:
+        current = current.clone().to(agent.device).unsqueeze(0)
+    # encode → (B, ...); objective expects (T, B, ...) like planner rollouts / episode_plot_utils
+    current_enc = agent.model.encode(current, act=False)
+    timed_enc = current_enc.unsqueeze(0)
+    cost = agent.objective(timed_enc, None, keepdims=False)
+    return float(cost.reshape(-1)[0].item())
+
+
 class PlanEvaluator:
     def __init__(self, cfg, agent):
         self.cfg = cfg
@@ -481,6 +519,8 @@ class PlanEvaluator:
         unwrapped.seeded_rand_vec = True
         env.seed(ep_seed)
 
+        goal_schedule = None
+        generated_goal_frames = None
         if episode_override is None:
             init_obs, goal_obs, expert_obses, expert_success = self.set_episode(
                 cfg,
@@ -500,23 +540,20 @@ class PlanEvaluator:
                 env_info=env_info,
             )
             init_obs = make_td(initial_observation, initial_info)
-            generated_goal = Image.fromarray(np.asarray(episode_override["generated_goal_frame"])).convert("RGB")
-            generated_goal = generated_goal.resize(
-                (cfg.task_specification.img_size, cfg.task_specification.img_size),
-                Image.Resampling.BICUBIC,
+            from evals.video_generation.goal_schedule import GeneratedGoalSchedule
+
+            generated_goal_frames = episode_override.get("generated_goal_frames")
+            if generated_goal_frames is None:
+                generated_goal_frames = [episode_override["generated_goal_frame"]]
+            goal_schedule = GeneratedGoalSchedule(
+                len(generated_goal_frames),
+                episode_override.get("generated_goal"),
             )
-            goal_frame = torch.from_numpy(np.asarray(generated_goal).copy()).permute(2, 0, 1)
-            initial_visual = init_obs["visual"]
-            if cfg.task_specification.obs_concat_channels:
-                if initial_visual.ndim != 3 or initial_visual.shape[0] % 3:
-                    raise ValueError("Expected concatenated RGB channels in the initial RoboCasa observation")
-                goal_visual = torch.cat([goal_frame] * (initial_visual.shape[0] // 3), dim=0)
-            else:
-                if initial_visual.ndim != 4:
-                    raise ValueError("Expected [T,C,H,W] initial RoboCasa observations")
-                goal_visual = goal_frame.unsqueeze(0).expand(initial_visual.shape[0], -1, -1, -1).clone()
-            goal_obs = init_obs.clone()
-            goal_obs["visual"] = goal_visual
+            goal_obs = _goal_obs_from_rgb_frame(
+                init_obs,
+                generated_goal_frames[goal_schedule.goal_idx],
+                cfg,
+            )
             expert_obses = []
             expert_success = float("nan")
             self.state_g = episode_override.get("goal_state")
@@ -556,6 +593,25 @@ class PlanEvaluator:
         self.predicted_best_encs_over_iterations = []
 
         def agent_actor(obs, steps_left, plan_vis_path=None):
+            nonlocal goal_obs
+            if goal_schedule is not None and generated_goal_frames is not None:
+                if goal_schedule.config["advance_when_close"] and goal_schedule.look_ahead >= 0:
+                    distance = _representation_distance_to_goal(agent, obs, cfg)
+                    if goal_schedule.maybe_advance(distance):
+                        goal_obs = _goal_obs_from_rgb_frame(
+                            init_obs,
+                            generated_goal_frames[goal_schedule.goal_idx],
+                            cfg,
+                        )
+                        if goal_obs["visual"].shape[0] > agent.model.tubelet_size_enc:
+                            goal_obs["visual"] = goal_obs["visual"][-agent.model.tubelet_size_enc :]
+                        agent.set_goal(prepare_obs(agent.cfg.task_specification.obs, goal_obs))
+                        log.info(
+                            "Advanced generated goal to frame %d (progress=%d, distance=%.4f)",
+                            goal_schedule.goal_idx,
+                            goal_schedule.progress_idx,
+                            distance,
+                        )
             act = agent.act(
                 prepare_obs(agent.cfg.task_specification.obs, obs),
                 steps_left=steps_left,
@@ -665,10 +721,20 @@ class PlanEvaluator:
             total_emb_l2,
         )
         if return_episode_data:
-            return {
+            payload = {
                 "metrics": episode_metrics,
                 "observations": episode_obses,
                 "actions": planned_actions,
                 "infos": infos,
             }
+            if goal_schedule is not None:
+                payload["generated_goal_schedule"] = {
+                    "look_ahead": goal_schedule.look_ahead,
+                    "advance_when_close": goal_schedule.config["advance_when_close"],
+                    "close_threshold": goal_schedule.config["close_threshold"],
+                    "final_progress_idx": goal_schedule.progress_idx,
+                    "final_goal_idx": goal_schedule.goal_idx,
+                    "advance_events": list(goal_schedule.advance_events),
+                }
+            return payload
         return episode_metrics

@@ -109,53 +109,45 @@ Each invocation creates a fresh UTC-timestamped run directory at `<folder>/<mode
 The V-JEPA 2 distance is a learned representation comparison, not a calibrated success score; it does not establish that generated frames are executable robot states or measure simulator task success. The generated-goal RoboCasa eval separately reports simulator success for the path-following rollout.
 # Generated-goal RoboCasa path planning
 
-The `video_generation_path_planning` eval runs the existing video-generation
-comparison and then asks the world-model planner in a separate RoboCasa eval
-config to follow the last generated frame. The two source configurations remain
-independent: one controls generation and demonstration sampling, and the other
-controls the world model, planner, and RoboCasa task.
+Composable experiment YAMLs (swap independently):
 
-Set `generation_config` and `planning_config` to those YAML files in a wrapper
-config, then run:
+| Layer | Role | Examples |
+|---|---|---|
+| Wrapper | Eval glue + `generated_goal` look-ahead | `configs/evals/video_generation_path_planning/robocasa_pnp.yaml` (smoke), `robocasa_pnp_paper.yaml`, `robocasa_pnp_lookahead20.yaml` |
+| Generation | Models, sampling, metrics | `configs/video_generation/robocasa_pnp.yaml` |
+| Prompt variant | Override only `video_generation.prompt` via `base_config` | `configs/video_generation/prompts/robocasa_pnp_default.yaml` |
+| Planning | CEM / episode budget | `robocasa_pnp_planning_smoke.yaml` or the paper place CEM config |
+
+The wrapper runs comparison, then asks the world-model planner to follow generated-video goals. Task/subtask/camera must match between generation and planning configs; both need RGB with `obs_concat_channels: false`.
 
 ```bash
+# Smoke (tiny CEM, look_ahead=-1 = last frame)
 python -m evals.main \
     --fname configs/evals/video_generation_path_planning/robocasa_pnp.yaml \
     --debug
-```
 
-The supplied wrapper points to `configs/video_generation/robocasa_pnp.yaml`
-and the RoboCasa `place` planner config. Update either path to select another
-generation setup or task/planner setup. The task and subtask must match between
-the two configs; both must use RGB observations with the same channel-stacking
-setting.
-
-For a much quicker planning smoke test, use the separate one-episode wrapper:
-
-```bash
+# Look-ahead 20 generated frames; advance when WM distance is below threshold
 python -m evals.main \
-    --fname configs/evals/video_generation_path_planning/robocasa_pnp_smoke.yaml \
+    --fname configs/evals/video_generation_path_planning/robocasa_pnp_lookahead20.yaml \
     --debug
 ```
 
-It uses SVD for generation and layers
-`robocasa_pnp_planning_smoke.yaml` over the paper planner config. The smoke
-planner limits CEM to 2 iterations and 4 samples, stops after 12 environment
-steps (or success), and disables optional plotting. This is for checking the
-end-to-end pipeline, not for measuring task performance.
+`generated_goal` on the wrapper:
+
+- `look_ahead: -1` — always the last generated frame (legacy behavior; no advancement)
+- `look_ahead: N` — goal is `progress_idx + N` in generated-frame index space (clamped)
+- `advance_when_close: true` — when the active planner objective cost (same as CEM: L2 / L1 / cosine) of the current obs vs the goal frame is below `close_threshold`, advance progress and retarget
+
+Prompt ablations: copy `configs/video_generation/prompts/robocasa_pnp_default.yaml`, change only prompt fields, point the wrapper `generation_config` at that file. Keep seed, profile, episodes, and subtask fixed.
 
 Each episode retains the generation comparison files and adds:
 
 - `robot_path_following.mp4`: rendered robot rollout while replanning toward
-  the generated goal image.
+  the active generated goal image.
 - `side_by_side_with_path_following.mp4`: expert, generated video, and robot
   rollout in three synchronized panels. The original two-panel
   `side_by_side.mp4` is unchanged.
-- `path_actions.npy`, `path_following.json`, and the planner's usual
-  visualization/diagnostic outputs.
+- `path_actions.npy`, `path_following.json` (includes goal schedule / advance events), and the planner's usual visualization/diagnostic outputs.
 
 The run also writes `path_metrics.csv` and adds path success, reward, endpoint
-distance, and planning time to `metrics.csv` and `summary.json`. The current
-goal-frame selection is isolated in `select_generated_goal_frame`; it uses the
-generated video's final frame, without adding intermediate-frame targets or
-per-step video regeneration.
+distance, and planning time to `metrics.csv` and `summary.json`.

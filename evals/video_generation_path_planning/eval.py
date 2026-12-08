@@ -24,6 +24,7 @@ from evals.video_generation_compare.comparison import (
 )
 from evals.video_generation_compare.eval import _initialize_lpips, _save_results
 from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
+from evals.video_generation.goal_schedule import resolve_generated_goal_config
 from src.utils.yaml_utils import expand_env_vars
 
 log = logging.getLogger(__name__)
@@ -231,6 +232,10 @@ def main(args_eval, resume_preempt=False):
     path_results = []
     rng = np.random.default_rng(int(generation_cfg.meta.get("seed", 0)))
 
+    generated_goal_config = resolve_generated_goal_config(
+        OmegaConf.to_container(wrapper_cfg.get("generated_goal", {}), resolve=True)
+    )
+
     def follow_path(
         *,
         initial_state,
@@ -238,9 +243,13 @@ def main(args_eval, resume_preempt=False):
         generated_goal_frame,
         episode_seed,
         trajectory_index,
+        generated_frames=None,
+        generated_goal_config=None,
     ):
         if isinstance(initial_state, torch.Tensor):
             initial_state = initial_state.detach().cpu().numpy()
+        frames = generated_frames if generated_frames is not None else [generated_goal_frame]
+        goal_cfg = resolve_generated_goal_config(generated_goal_config)
         path_start = time.perf_counter()
         rollout = evaluator.eval(
             planning_cfg,
@@ -251,6 +260,8 @@ def main(args_eval, resume_preempt=False):
                 "initial_state": initial_state,
                 "env_info": episode_info,
                 "generated_goal_frame": generated_goal_frame,
+                "generated_goal_frames": frames,
+                "generated_goal": goal_cfg,
                 "seed": episode_seed,
             },
             return_episode_data=True,
@@ -279,13 +290,20 @@ def main(args_eval, resume_preempt=False):
             "trajectory_index": int(trajectory_index),
         }
         trace = _step_trace(rollout["infos"])
+        schedule_meta = rollout.get("generated_goal_schedule")
         path_result = {
             "episode": len(results),
             "trajectory_index": int(trajectory_index),
             **metrics,
         }
         path_results.append(path_result)
-        return {"frames": robot_frames, "actions": actions, "metrics": metrics, "trace": trace}
+        return {
+            "frames": robot_frames,
+            "actions": actions,
+            "metrics": metrics,
+            "trace": trace,
+            "generated_goal_schedule": schedule_meta,
+        }
 
     try:
         for episode in range(int(generation_cfg.meta.eval_episodes)):
@@ -304,6 +322,7 @@ def main(args_eval, resume_preempt=False):
                 vjepa2_metric=vjepa2_metric,
                 metric_device=metric_device,
                 path_follow_callback=follow_path,
+                generated_goal_config=generated_goal_config,
             )
             results.append(episode_result)
             log.info(
