@@ -45,6 +45,99 @@ def test_prompt_overlay_yaml_merges_base_config():
     assert "resting stably" in prompt
 
 
+def test_sota_model_profiles_and_prompt_overlays_exist():
+    cfg = load_omegaconf_with_base("configs/video_generation/robocasa_pnp.yaml")
+    profiles = set(cfg.video_generation.model.profiles.keys())
+    for name in (
+        "wan22_ti2v_5b",
+        "wan22_ti2v_5b_quality",
+        "wan22_ti2v_5b_fast",
+        "wan22_i2v_a14b",
+        "cosmos_predict2_2b_480p",
+        "cosmos_predict2_14b_480p",
+        "hunyuan_i2v_720p",
+        "ltx_video_098",
+        "ltx_video_098_fast",
+        "cogvideox_5b_i2v",
+        "svd",
+        "kling_goapi_26",
+        "wan26_kie",
+        "seedance_byteplus",
+    ):
+        assert name in profiles
+    assert cfg.video_generation.model.profiles.kling_goapi_26.backend == "api"
+    assert cfg.video_generation.model.profiles.wan26_kie.family == "wan26_kie"
+    assert cfg.video_generation.model.profiles.seedance_byteplus.family == "seedance_byteplus"
+    for overlay in (
+        "physics",
+        "camera_lock",
+        "spatial",
+        "negative_heavy",
+        "outcome",
+        "contact",
+        "terse",
+        "default",
+    ):
+        prompt_cfg = load_omegaconf_with_base(
+            f"configs/video_generation/prompts/robocasa_pnp_{overlay}.yaml"
+        )
+        assert prompt_cfg.eval_name == "video_generation_compare"
+        compare_cfg = load_omegaconf_with_base(
+            f"configs/video_generation/prompts/robocasa_pnp_compare_{overlay}.yaml"
+        )
+        assert int(compare_cfg.meta.eval_episodes) == 8
+
+
+def test_create_generator_selects_api_backend():
+    from evals.video_generation.api_generator import ApiImageToVideoGenerator
+    from evals.video_generation.generator import create_generator
+
+    generator = create_generator(
+        {
+            "backend": "api",
+            "family": "seedance_byteplus",
+            "api_key_env": "ARK_API_KEY",
+            "model_id": "seedance-1-0-pro-250528",
+        }
+    )
+    assert isinstance(generator, ApiImageToVideoGenerator)
+
+
+def test_seedance_generate_uses_mocked_http(monkeypatch):
+    from PIL import Image
+
+    from evals.video_generation import api_generator as api_mod
+    from evals.video_generation.api_generator import ApiImageToVideoGenerator
+
+    monkeypatch.setenv("ARK_API_KEY", "test-ark-key")
+    calls = {"create": 0, "poll": 0}
+
+    def fake_http_json(method, url, headers=None, body=None, timeout=120.0):
+        if method.upper() == "POST":
+            calls["create"] += 1
+            assert "contents/generations/tasks" in url
+            assert body["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+            return {"id": "task-1"}
+        calls["poll"] += 1
+        return {"status": "succeeded", "content": {"video_url": "https://example.com/out.mp4"}}
+
+    monkeypatch.setattr(api_mod, "_http_json", fake_http_json)
+    monkeypatch.setattr(api_mod, "_download_bytes", lambda url: b"fake-mp4")
+    monkeypatch.setattr(
+        api_mod,
+        "_frames_from_mp4_bytes",
+        lambda blob: [Image.new("RGB", (8, 8), color=(1, 2, 3))],
+    )
+
+    frames = ApiImageToVideoGenerator(
+        {"family": "seedance_byteplus", "api_key_env": "ARK_API_KEY", "duration_s": 5}
+    ).generate(Image.new("RGB", (16, 16), color=(10, 20, 30)), "place the cup", seed=7)
+
+    assert len(frames) == 1
+    assert calls["create"] == 1
+    assert calls["poll"] >= 1
+
+
 def test_video_output_conversion_accepts_batched_rgb_arrays():
     video = np.zeros((1, 3, 8, 10, 3), dtype=np.uint8)
 

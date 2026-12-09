@@ -1,0 +1,3 @@
+base_config: robocasa_pnp_camera_lock.yaml
+meta:
+  eval_episodes: 8

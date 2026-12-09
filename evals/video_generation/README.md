@@ -30,7 +30,7 @@ python -m evals.main \
 Run all three configured profiles over the same eight sampled episodes. The config seed and dataset sampling settings stay fixed; each profile writes under its own model directory.
 
 ```bash
-for profile in wan22_ti2v_5b wan22_i2v_a14b ltx_video_098; do
+for profile in wan22_ti2v_5b wan22_ti2v_5b_quality ltx_video_098 cogvideox_5b_i2v cosmos_predict2_2b_480p; do
 	python -m evals.main \
 		--fname configs/video_generation/robocasa_pnp.yaml \
 		--debug \
@@ -40,7 +40,16 @@ for profile in wan22_ti2v_5b wan22_i2v_a14b ltx_video_098; do
 done
 ```
 
-Configured profiles are Wan2.2 TI2V-5B, Wan2.2 I2V-A14B, and LTX-Video 0.9.8-dev. They share the generation settings schema; each profile can override those settings. Model weights are downloaded by Diffusers on first use.
+Configured profiles (Diffusers adapters): Wan2.2 TI2V-5B (+ quality/fast), Wan2.2 I2V-A14B, Cosmos Predict2 2B/14B Video2World, HunyuanVideo I2V, LTX-Video 0.9.8 (+ fast), CogVideoX-5B-I2V, SVD XT. They share the generation settings schema; each profile can override those settings. Model weights are downloaded by Diffusers on first use. Cosmos/Hunyuan need a recent Diffusers build.
+
+Optional **API ceilings** (compare-only later; not the default Runpod path): `kling_goapi_26` (`GOAPI_API_KEY`), `wan26_kie` (`KIE_API_KEY`), `seedance_byteplus` (`ARK_API_KEY`). Roughly $0.20–$1.50/clip. Example:
+
+```bash
+python -m evals.main \
+  --fname configs/video_generation/robocasa_pnp.yaml \
+  --debug --eval-episodes 8 --video-model-profile kling_goapi_26
+```
+
 
 The `svd` profile is image-conditioned only and ignores the task prompt; it is useful for checking whether the starting image produces coherent motion, but it does not test instruction following.
 
@@ -115,10 +124,10 @@ Composable experiment YAMLs (swap independently):
 
 | Layer | Role | Examples |
 |---|---|---|
-| Wrapper | Eval glue + `generated_goal` look-ahead | `configs/evals/video_generation_path_planning/robocasa_pnp.yaml` (smoke), `robocasa_pnp_paper.yaml`, `robocasa_pnp_lookahead20.yaml` |
+| Wrapper | Eval glue + `generated_goal` look-ahead | Smoke: `robocasa_pnp.yaml`; paper/final-frame: `robocasa_pnp_paper.yaml` / `robocasa_pnp_runpod.yaml`; look-ahead: `robocasa_pnp_lookahead{5,10,20}.yaml` (8 eps, paper CEM, decode off) |
 | Generation | Models, sampling, metrics | `configs/video_generation/robocasa_pnp.yaml` |
-| Prompt variant | Override only `video_generation.prompt` via `base_config` | `configs/video_generation/prompts/robocasa_pnp_default.yaml` |
-| Planning | CEM / episode budget | `robocasa_pnp_planning_smoke.yaml` or the paper place CEM config |
+| Prompt variant | Override only `video_generation.prompt` via `base_config` | `prompts/robocasa_pnp_{default,terse,outcome,contact,physics,camera_lock,spatial,negative_heavy}.yaml` |
+| Planning | CEM / episode budget | Smoke: `robocasa_pnp_planning_smoke.yaml`; paper: `robocasa_pnp_planning_runpod.yaml` (15×300, `decode_each_iteration: false`) |
 
 The wrapper runs comparison, then asks the world-model planner to follow generated-video goals. Task/subtask/camera must match between generation and planning configs; both need RGB with `obs_concat_channels: false`.
 
@@ -128,10 +137,10 @@ python -m evals.main \
     --fname configs/evals/video_generation_path_planning/robocasa_pnp.yaml \
     --debug
 
-# Look-ahead 20 generated frames; advance when WM distance is below threshold
+# Look-ahead 20 generated frames; paper CEM; 8 episodes; decode off
 python -m evals.main \
     --fname configs/evals/video_generation_path_planning/robocasa_pnp_lookahead20.yaml \
-    --debug
+    --debug --video-model-profile wan22_ti2v_5b
 ```
 
 `generated_goal` on the wrapper:
@@ -140,14 +149,24 @@ python -m evals.main \
 - `look_ahead: N` — goal is `progress_idx + N` in generated-frame index space (clamped)
 - `advance_when_close: true` — when the active planner objective cost (same as CEM: L2 / L1 / cosine) of the current obs vs the goal frame is below `close_threshold`, advance progress and retarget
 
+### Ablation knobs
+
+| Knob | Meaning | Rule for fair baselines |
+|---|---|---|
+| **guidance / steps** | Text CFG strength + denoising iterations | Use named profiles (`*_quality` / `*_fast`); freeze before look-ahead |
+| **resolution / frames** | Output size and clip length (indexes look-ahead) | Freeze with the chosen model profile |
+| **CEM budget** | Paper place = 15 iters × 300 samples | **Keep fixed** vs expert / generated / look-ahead |
+| **subtask** | `place` (default) vs full `reach-pick-place` | Separate experiment; default ablations stay on `place` |
+
 ### Prompt ablations (do this before look-ahead sweeps)
 
-Robot task eval is **simulator success** (`env._check_success` / subtask gates: reach, lift, place within `place_threshold`). It is **not** expert-trajectory similarity. Use that as the decision metric for prompts too.
+Robot task eval is **simulator success** (`env._check_success` / subtask gates: reach, lift, place within `place_threshold`). It is **not** expert-trajectory similarity. Use that as the decision metric after the DTW screen.
 
-Practical two-stage loop (prompt frozen later for look-ahead ablations):
+Practical loop (8 episodes; decode off on planning):
 
-1. **Prompt screen (compare-only):** run `configs/video_generation/prompts/robocasa_pnp_compare_*.yaml` (or Runpod preset `prompt-compare-*`). **Rank by `vjepa2_dtw_cosine_distance`** (speed-tolerant). Keep seed/profile/episodes/subtask fixed.
-2. **Optional confirm (planning):** after freezing the best prompt, run `robocasa_pnp_prompt_*.yaml` / look-ahead sweeps and report simulator `path_following_success_rate`.
+1. **Model screen (compare-only):** sweep `--video-model-profile` on `robocasa_pnp.yaml`.
+2. **Prompt screen (compare-only):** `prompts/robocasa_pnp_compare_*.yaml` / Runpod `prompt-compare-*`. Rank by `vjepa2_dtw_cosine_distance`.
+3. **Planning confirm:** `robocasa_pnp_prompt_*.yaml`, then `lookahead{5,10,20}` → `path_following_success_rate`.
 
 Bundled prompt overlays (override only `video_generation.prompt`):
 
@@ -157,18 +176,22 @@ Bundled prompt overlays (override only `video_generation.prompt`):
 | `prompts/robocasa_pnp_terse.yaml` | Short caption |
 | `prompts/robocasa_pnp_outcome.yaml` | Final pose / place success language |
 | `prompts/robocasa_pnp_contact.yaml` | Grasp contact / no-drag physics |
+| `prompts/robocasa_pnp_physics.yaml` | Explicit rigid-body / support constraints |
+| `prompts/robocasa_pnp_camera_lock.yaml` | Fixed camera + identity lock |
+| `prompts/robocasa_pnp_spatial.yaml` | Metric clearance / final support language |
+| `prompts/robocasa_pnp_negative_heavy.yaml` | Failure-mode language in the positive prompt |
 
 ```bash
 # Compare-only screen (prompt overlay merges via base_config)
-python -m evals.main --fname configs/video_generation/prompts/robocasa_pnp_outcome.yaml \
-  --debug --eval-episodes 2 --video-model-profile wan22_ti2v_5b
+python -m evals.main --fname configs/video_generation/prompts/robocasa_pnp_compare_physics.yaml \
+  --debug --video-model-profile wan22_ti2v_5b
 
 # Decision: generated-goal planning with that prompt frozen to final frame
-python -m evals.main --fname configs/evals/video_generation_path_planning/robocasa_pnp_prompt_outcome.yaml \
+python -m evals.main --fname configs/evals/video_generation_path_planning/robocasa_pnp_prompt_physics.yaml \
   --debug --video-model-profile wan22_ti2v_5b
 ```
 
-Keep seed, profile, episodes, and subtask fixed across a prompt sweep.
+Keep seed, profile, episodes (8), and subtask fixed across a prompt sweep.
 
 Each episode retains the generation comparison files and adds:
 

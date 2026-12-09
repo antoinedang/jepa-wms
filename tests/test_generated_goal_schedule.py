@@ -87,8 +87,25 @@ def test_wrapper_yaml_exposes_generated_goal_and_composable_paths():
     wrapper = _load_config("configs/evals/video_generation_path_planning/robocasa_pnp_lookahead20.yaml")
     assert wrapper.generated_goal.look_ahead == 20
     assert wrapper.generated_goal.advance_when_close is True
+    assert int(wrapper.meta.eval_episodes) == 8
     assert "generation_config" in wrapper
     assert "planning_config" in wrapper
+    planning = _load_config(wrapper.planning_config)
+    assert planning.planner.decode_each_iteration is False
+    assert int(planning.planner.iterations) == 15
+    assert int(planning.planner.num_samples) == 300
+
+
+def test_lookahead_ablation_wrappers_use_paper_cem_and_eight_episodes():
+    for name, look_ahead in (
+        ("robocasa_pnp_lookahead5.yaml", 5),
+        ("robocasa_pnp_lookahead10.yaml", 10),
+        ("robocasa_pnp_lookahead20.yaml", 20),
+    ):
+        wrapper = _load_config(f"configs/evals/video_generation_path_planning/{name}")
+        assert int(wrapper.generated_goal.look_ahead) == look_ahead
+        assert int(wrapper.meta.eval_episodes) == 8
+        assert wrapper.planning_config.endswith("robocasa_pnp_planning_runpod.yaml")
 
 
 def test_mocked_path_following_updates_goal_in_order():

@@ -4,3 +4,8 @@ model_kwargs:
   # Prefer a volume-local copy placed by scripts/runpod_bootstrap.sh.
   # Override with --checkpoint if needed.
   checkpoint: ${JEPAWM_CKPT}/jepa_wm_droid.pth.tar
+planner:
+  # Visualization-only; disable for paper / look-ahead ablations (keeps CEM 15×300).
+  decode_each_iteration: false
+logging:
+  optional_plots: false

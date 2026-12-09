@@ -176,6 +176,10 @@ def main(args_eval, resume_preempt=False):
     )
     generation_cfg.task_specification.goal_source = "dset"
     generation_cfg.task_specification.multitask = False
+    # Decode-each-iteration is visualization-only and expensive; keep off for paper / look-ahead evals.
+    if "planner" not in planning_cfg:
+        planning_cfg.planner = OmegaConf.create({})
+    planning_cfg.planner.decode_each_iteration = False
 
     output_folder = wrapper_cfg.get("folder", generation_cfg.get("folder"))
     generation_model = OmegaConf.to_container(generation_cfg.video_generation.model, resolve=True)
