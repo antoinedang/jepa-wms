@@ -1,0 +1,12 @@
+# Look-ahead ablation: 10 generated frames ahead; paper CEM; 8 episodes; decode off.
+eval_name: video_generation_path_planning
+folder: ${JEPAWM_LOGS}/video_generation_eval
+generation_config: configs/video_generation/robocasa_pnp.yaml
+planning_config: configs/evals/video_generation_path_planning/robocasa_pnp_planning_runpod.yaml
+generated_goal:
+  look_ahead: 10
+  advance_when_close: true
+  close_threshold: 0.5
+meta:
+  seed: 1
+  eval_episodes: 8

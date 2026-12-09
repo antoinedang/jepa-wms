@@ -1,0 +1,23 @@
+# Prompt ablation: explicit rigid-body / contact physics language (robot I2V groundedness).
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}. Obey rigid-body physics: gravity pulls objects down;
+      contacts produce reaction forces; the gripper must close before a lift; the object
+      cannot pass through the counter or float unsupported; motion is continuous with no
+      teleporting, morphing, or discontinuous jumps. Keep robot, object, and scene identity
+      fixed across frames.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and ends resting on a visibly clear
+        spot on the same countertop after a physically valid pick-and-place.
+    subtask_descriptions:
+      reach: The gripper approaches the {object_description} without contacting or displacing it.
+      pick: Fingers close around the {object_description}, then lift it clear; no sliding or rolling.
+      place: Carry while grasping, lower until the counter supports the object, open the gripper, withdraw.
+      reach-pick: Approach without contact, then grasp and lift clear without dragging.
+      pick-place: Grasp and lift without dragging, carry while held, set down and release on a clear spot.
+      reach-pick-place: Approach, grasp without dragging, lift, carry, set down, and release on a clear spot.

@@ -1,0 +1,25 @@
+# Prompt ablation: same positive language as default, but stronger negatives live in the
+# selected model profile; this overlay adds failure-mode language into the positive prompt.
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}. The robot moves the {object_description} with its gripper
+      using smooth, physically plausible motion. Avoid these failure modes: blurry frames,
+      flickering, morphing objects, discontinuous jumps, teleporting, sliding without a grasp,
+      floating unsupported objects, extra limbs, camera shake, text overlays. The robot, object,
+      and scene remain consistent.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and ends on a visibly clear spot
+        on the same countertop, at least 10 cm from its starting position. No exact target
+        spot is marked.
+    subtask_descriptions:
+      reach: The gripper approaches the {object_description} without moving it.
+      pick: The gripper closes around the {object_description} and lifts it clear of the counter; it is not pushed or slid.
+      place: The robot carries the already grasped {object_description} to the clear counter spot, lowers it until supported, releases it, and withdraws the gripper.
+      reach-pick: The gripper approaches and grasps the {object_description}, then lifts it clear of the counter.
+      pick-place: The robot grasps and lifts the {object_description}, carries it while holding it, then lowers and releases it on the clear counter spot.
+      reach-pick-place: The robot approaches and grasps the {object_description}, lifts it clear, carries it while holding it, then lowers and releases it on the clear counter spot.

@@ -45,13 +45,23 @@ def _to_pil_frames(value):
     return pil_frames
 
 
+_SUPPORTED_FAMILIES = {
+    "wan_i2v",
+    "ltx_i2v",
+    "svd_i2v",
+    "cogvideox_i2v",
+    "cosmos_v2w",
+    "hunyuan_i2v",
+}
+
+
 class DiffusersImageToVideoGenerator:
-    """Lazy Diffusers adapter for Wan I2V and LTX image-conditioned video."""
+    """Lazy Diffusers adapter for common image-conditioned video models."""
 
     def __init__(self, config):
         self.config = dict(config)
         self.family = self.config["family"]
-        if self.family not in {"wan_i2v", "ltx_i2v", "svd_i2v", "cogvideox_i2v"}:
+        if self.family not in _SUPPORTED_FAMILIES:
             raise ValueError(f"Unsupported Diffusers video model family: {self.family}")
         self.model_id = self.config["model_id"]
         self.device = self.config.get("device", "cuda" if torch.cuda.is_available() else "cpu")
@@ -72,32 +82,70 @@ class DiffusersImageToVideoGenerator:
                 "Install them in the active environment before selecting this backend."
             ) from error
 
+        load_kwargs = {"torch_dtype": self.dtype, "low_cpu_mem_usage": True}
+        if self.config.get("variant"):
+            load_kwargs["variant"] = self.config["variant"]
+
         if self.family == "wan_i2v":
             pipeline_class = getattr(diffusers, "WanImageToVideoPipeline", None)
             if pipeline_class is None:
                 raise ImportError("This Diffusers version does not provide WanImageToVideoPipeline")
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
         elif self.family == "svd_i2v":
             pipeline_class = getattr(diffusers, "StableVideoDiffusionPipeline", None)
             if pipeline_class is None:
                 raise ImportError("This Diffusers version does not provide StableVideoDiffusionPipeline")
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
         elif self.family == "cogvideox_i2v":
             pipeline_class = getattr(diffusers, "CogVideoXImageToVideoPipeline", None)
             if pipeline_class is None:
                 raise ImportError("This Diffusers version does not provide CogVideoXImageToVideoPipeline")
-        else:
-            pipeline_class = getattr(diffusers, "LTXConditionPipeline", None)
-            if pipeline_class is None:
-                raise ImportError("This Diffusers version does not provide LTXConditionPipeline")
-
-        load_kwargs = {"torch_dtype": self.dtype, "low_cpu_mem_usage": True}
-        if self.config.get("variant"):
-            load_kwargs["variant"] = self.config["variant"]
-        self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
-        if self.family == "cogvideox_i2v":
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
             if self.config.get("vae_slicing", True):
                 self.pipeline.vae.enable_slicing()
             if self.config.get("vae_tiling", True):
                 self.pipeline.vae.enable_tiling()
+        elif self.family == "ltx_i2v":
+            pipeline_class = getattr(diffusers, "LTXConditionPipeline", None)
+            if pipeline_class is None:
+                raise ImportError("This Diffusers version does not provide LTXConditionPipeline")
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
+        elif self.family == "cosmos_v2w":
+            pipeline_class = getattr(diffusers, "Cosmos2VideoToWorldPipeline", None)
+            if pipeline_class is None:
+                raise ImportError(
+                    "This Diffusers version does not provide Cosmos2VideoToWorldPipeline; "
+                    "install a recent Diffusers build (main / >= supporting Cosmos Predict2)."
+                )
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
+        elif self.family == "hunyuan_i2v":
+            pipeline_class = getattr(diffusers, "HunyuanVideoImageToVideoPipeline", None)
+            transformer_class = getattr(diffusers, "HunyuanVideoTransformer3DModel", None)
+            if pipeline_class is None or transformer_class is None:
+                raise ImportError(
+                    "This Diffusers version does not provide HunyuanVideoImageToVideoPipeline"
+                )
+            transformer_dtype_name = self.config.get("transformer_dtype", "bfloat16")
+            transformer_dtype = getattr(torch, transformer_dtype_name)
+            transformer = transformer_class.from_pretrained(
+                self.model_id,
+                subfolder="transformer",
+                torch_dtype=transformer_dtype,
+                low_cpu_mem_usage=True,
+            )
+            pipe_dtype_name = self.config.get("pipeline_dtype", "float16")
+            pipe_dtype = getattr(torch, pipe_dtype_name)
+            self.pipeline = pipeline_class.from_pretrained(
+                self.model_id,
+                transformer=transformer,
+                torch_dtype=pipe_dtype,
+                low_cpu_mem_usage=True,
+            )
+            if self.config.get("vae_tiling", True) and hasattr(self.pipeline, "vae"):
+                self.pipeline.vae.enable_tiling()
+        else:
+            raise ValueError(f"Unsupported Diffusers video model family: {self.family}")
+
         if self.config.get("cpu_offload", False):
             offload_mode = self.config.get("cpu_offload_mode", "model")
             if offload_mode == "sequential":
@@ -116,7 +164,7 @@ class DiffusersImageToVideoGenerator:
         height = int(self.config.get("height", image.height))
         num_frames = int(self.config.get("num_frames", 49))
         num_inference_steps = int(self.config.get("num_inference_steps", 30))
-        generator = torch.Generator(device=self.device).manual_seed(int(seed))
+        generator = torch.Generator(device="cpu").manual_seed(int(seed))
 
         call_kwargs = {
             "prompt": prompt,
@@ -130,11 +178,12 @@ class DiffusersImageToVideoGenerator:
         negative_prompt = self.config.get("negative_prompt")
         if negative_prompt:
             call_kwargs["negative_prompt"] = negative_prompt
+
         if self.family == "svd_i2v":
             output = self.pipeline(
                 image=image,
-                height=int(self.config.get("height", 576)),
-                width=int(self.config.get("width", 576)),
+                height=height,
+                width=width,
                 num_frames=num_frames,
                 num_inference_steps=num_inference_steps,
                 min_guidance_scale=float(self.config.get("min_guidance_scale", 1.0)),
@@ -144,7 +193,10 @@ class DiffusersImageToVideoGenerator:
                 decode_chunk_size=int(self.config.get("decode_chunk_size", 2)),
                 generator=generator,
             )
-        elif self.family in {"wan_i2v", "cogvideox_i2v"}:
+        elif self.family in {"wan_i2v", "cogvideox_i2v", "cosmos_v2w", "hunyuan_i2v"}:
+            # Hunyuan community 33ch variant may want true_cfg_scale; pass through if set.
+            if self.config.get("true_cfg_scale") is not None:
+                call_kwargs["true_cfg_scale"] = float(self.config["true_cfg_scale"])
             output = self.pipeline(image=image, **call_kwargs)
         else:
             from diffusers.pipelines.ltx.pipeline_ltx_condition import LTXVideoCondition
@@ -183,4 +235,8 @@ def create_generator(config):
     backend = config.get("backend", "diffusers")
     if backend == "diffusers":
         return DiffusersImageToVideoGenerator(config)
+    if backend == "api":
+        from evals.video_generation.api_generator import ApiImageToVideoGenerator
+
+        return ApiImageToVideoGenerator(config)
     raise ValueError(f"Unknown video generation backend: {backend}")

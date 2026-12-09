@@ -57,9 +57,25 @@ model_kwargs:
 video_generation:
   model:
     backend: diffusers # Backend adapter; model weights load lazily on first generation request.
-    profile: cogvideox_5b_i2v # Default key under profiles; CLI can override with --video-model-profile.
+    profile: wan22_ti2v_5b # Default key under profiles; CLI can override with --video-model-profile.
     # Optional top-level overrides (for example device: cuda:0) apply to the selected profile.
+    # Shared physically grounded negatives (robot I2V / V-Dreamer-style failure modes).
+    # Profiles may override; used as the default string below.
     profiles:
+      # --- Primary SOTA screen (compare-only first) ---
+      wan22_ti2v_5b_quality:
+        family: wan_i2v
+        model_id: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 49
+        num_inference_steps: 40
+        guidance_scale: 6.0
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, extra limbs, camera shake, text overlays
       wan22_ti2v_5b:
         family: wan_i2v # Selects the Diffusers pipeline call convention.
         model_id: Wan-AI/Wan2.2-TI2V-5B-Diffusers # Hugging Face model repository or local Diffusers directory.
@@ -70,7 +86,20 @@ video_generation:
         num_frames: 49 # Generated clip length; model families may constrain valid frame counts.
         num_inference_steps: 30 # Denoising iterations; higher values generally cost more time.
         guidance_scale: 5.0 # Strength of text-prompt guidance.
-        negative_prompt: blurry, flickering, morphing objects, discontinuous motion # Undesired visual/motion traits.
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
+      wan22_ti2v_5b_fast:
+        family: wan_i2v
+        model_id: Wan-AI/Wan2.2-TI2V-5B-Diffusers
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 33
+        num_inference_steps: 20
+        guidance_scale: 4.0
+        negative_prompt: blurry, flickering, morphing objects, discontinuous motion, teleporting
       wan22_i2v_a14b:
         family: wan_i2v
         model_id: Wan-AI/Wan2.2-I2V-A14B-Diffusers
@@ -81,7 +110,62 @@ video_generation:
         num_frames: 49
         num_inference_steps: 30
         guidance_scale: 5.0
-        negative_prompt: blurry, flickering, morphing objects, discontinuous motion
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
+      cosmos_predict2_2b_480p:
+        # NVIDIA Cosmos Predict2 Video2World (image+text → video). Needs recent Diffusers.
+        family: cosmos_v2w
+        model_id: nvidia/Cosmos-Predict2-2B-Video2World
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 33
+        num_inference_steps: 30
+        guidance_scale: 7.0
+        negative_prompt: >-
+          The video captures a game playing, overexposed, static, blurred details, subtitles,
+          style, works, paintings, images, static, overall gray, worst quality, low quality,
+          JPEG compression residue, ugly, mutilated, redundant fingers, poorly painted hands,
+          poorly painted faces, deformed, disfigured, deformed limbs, fused fingers, cluttered
+          background, three legs, many people in the background, walking backwards, teleporting
+          objects, morphing objects
+      cosmos_predict2_14b_480p:
+        family: cosmos_v2w
+        model_id: nvidia/Cosmos-Predict2-14B-Video2World
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 33
+        num_inference_steps: 30
+        guidance_scale: 7.0
+        negative_prompt: >-
+          The video captures a game playing, overexposed, static, blurred details, subtitles,
+          style, works, paintings, images, static, overall gray, worst quality, low quality,
+          JPEG compression residue, ugly, mutilated, redundant fingers, poorly painted hands,
+          poorly painted faces, deformed, disfigured, deformed limbs, fused fingers, cluttered
+          background, three legs, many people in the background, walking backwards, teleporting
+          objects, morphing objects
+      hunyuan_i2v_720p:
+        # HunyuanVideo I2V (community Diffusers). Prefer 48GB+; offload enabled.
+        family: hunyuan_i2v
+        model_id: hunyuanvideo-community/HunyuanVideo-I2V
+        dtype: float16
+        transformer_dtype: bfloat16
+        pipeline_dtype: float16
+        cpu_offload: true
+        vae_tiling: true
+        width: 720
+        height: 480
+        num_frames: 49
+        num_inference_steps: 30
+        guidance_scale: 6.0
+        true_cfg_scale: 1.0
+        negative_prompt: >-
+          Aerial view, aerial view, overexposed, low quality, deformation, a poor composition,
+          bad hands, bad teeth, bad eyes, bad limbs, morphing, teleporting, discontinuous motion
       ltx_video_098:
         family: ltx_i2v
         model_id: Lightricks/LTX-Video-0.9.8-dev
@@ -92,7 +176,20 @@ video_generation:
         num_frames: 49
         num_inference_steps: 30
         guidance_scale: 5.0
-        negative_prompt: blurry, flickering, morphing objects, discontinuous motion
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting
+      ltx_video_098_fast:
+        family: ltx_i2v
+        model_id: Lightricks/LTX-Video-0.9.8-dev
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480
+        height: 480
+        num_frames: 33
+        num_inference_steps: 20
+        guidance_scale: 4.0
+        negative_prompt: blurry, flickering, morphing objects, discontinuous motion, teleporting
       svd:
         family: svd_i2v
         model_id: stabilityai/stable-video-diffusion-img2vid-xt
@@ -121,7 +218,41 @@ video_generation:
         num_frames: 49
         num_inference_steps: 30
         guidance_scale: 6.0
-        negative_prompt: blurry, flickering, morphing objects, discontinuous motion
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
+      # --- Optional closed API ceilings (compare-only later; not the default Runpod path) ---
+      # Keys: GOAPI_API_KEY (+ optional KIE_API_KEY to host the conditioning frame),
+      #       KIE_API_KEY, ARK_API_KEY. ~$0.20–$1.50/clip depending on duration/tier.
+      kling_goapi_26:
+        backend: api
+        family: kling_goapi
+        api_key_env: GOAPI_API_KEY
+        kling_version: "2.6"
+        kling_mode: std
+        duration_s: 5
+        aspect_ratio: "1:1"
+        image_upload: auto
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
+      wan26_kie:
+        backend: api
+        family: wan26_kie
+        api_key_env: KIE_API_KEY
+        kie_model: wan/2-6-image-to-video
+        duration_s: 5
+        resolution: 720p
+      seedance_byteplus:
+        backend: api
+        family: seedance_byteplus
+        api_key_env: ARK_API_KEY
+        # Override with your activated ModelArk endpoint / model id if needed.
+        model_id: seedance-1-0-pro-250528
+        duration_s: 5
+        aspect_ratio: adaptive
+        watermark: false
+        generate_audio: false
   prompt:
     robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera # Robot and camera context.
     # Available template fields: task, task_name, task_description, subtask, subtask_description, robot_description.

@@ -1,0 +1,21 @@
+# Prompt ablation: metric / spatial grounding (distances, support, clearance).
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}. Emphasize spatial accuracy: keep clearances visible,
+      maintain grasp contact while carrying, and leave the object fully supported on the
+      counter after release. No teleporting, morphing, or discontinuous motion.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        Relocate the {object_description} at least about 10 cm along the countertop to a
+        visibly empty region; final pose is resting flat on the counter, not hovering.
+    subtask_descriptions:
+      reach: End with the gripper near the {object_description}; object still on the counter.
+      pick: End with the {object_description} grasped and lifted several centimeters clear.
+      place: End with the {object_description} flat on a clear counter region and gripper withdrawn.
+      reach-pick: End with the {object_description} grasped and lifted clear of the counter.
+      pick-place: End with the {object_description} resting flat on a clear counter region.
+      reach-pick-place: End with the {object_description} resting flat on a clear counter region.

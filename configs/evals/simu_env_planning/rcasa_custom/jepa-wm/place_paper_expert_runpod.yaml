@@ -3,7 +3,10 @@ base_config: place_L2_cem_sourcedset_H3_nas1_maxnorm005_scaleact_repeat5_fskip5_
 model_kwargs:
   checkpoint: ${JEPAWM_CKPT}/jepa_wm_droid.pth.tar
 meta:
-  # Paper-ish episode budget; override with --eval-episodes for cheaper checks.
-  eval_episodes: 32
+  # Ablation default 8; override with --eval-episodes 32 for a fuller paper-style n.
+  eval_episodes: 8
 logging:
   optional_plots: false
+planner:
+  # Decode plots are visualization-only and slow; keep off for paper repro / ablations.
+  decode_each_iteration: false

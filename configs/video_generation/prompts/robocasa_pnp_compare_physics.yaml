@@ -1,0 +1,3 @@
+base_config: robocasa_pnp_physics.yaml
+meta:
+  eval_episodes: 8

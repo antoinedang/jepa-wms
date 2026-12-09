@@ -1,0 +1,21 @@
+# Prompt ablation: lock camera / viewpoint / identity (common I2V failure modes).
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      Locked fixed-camera kitchen video of {robot_description}. The camera never pans, zooms,
+      or shakes. Lighting and background stay constant. The same robot and the same
+      {object_description} persist with stable appearance; no morphing, cloning, or disappearing.
+      Task: {task_description}. Stage: {subtask_description}. Smooth, physically plausible motion.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and ends on a visibly clear spot on
+        the same countertop, away from its start.
+    subtask_descriptions:
+      reach: The gripper approaches the {object_description} without moving it.
+      pick: The gripper closes around the {object_description} and lifts it clear of the counter.
+      place: Carry the grasped {object_description}, lower until supported, release, and withdraw.
+      reach-pick: Approach, grasp, and lift the {object_description} clear of the counter.
+      pick-place: Grasp, lift, carry, then place and release the {object_description} on a clear spot.
+      reach-pick-place: Approach, grasp, lift, carry, place, and release the {object_description}.
