@@ -10,10 +10,11 @@ import multiprocessing as mp
 import os
 import pprint
 
-import yaml
+from omegaconf import OmegaConf
 
 from evals.scaffold import main as eval_main
 from src.utils.distributed import init_distributed
+from src.utils.yaml_utils import load_omegaconf_with_base
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--fname", type=str, help="name of config file to load", default="configs.yaml")
@@ -81,52 +82,50 @@ def process_main(args, rank, fname, world_size, devices):
 
     logger.info(f"called-params {fname}")
 
-    # Load config
-    params = None
-    with open(fname, "r") as y_file:
-        params = yaml.load(y_file, Loader=yaml.FullLoader)
-        if args.eval_episodes is not None:
-            params.setdefault("meta", {})["eval_episodes"] = args.eval_episodes
-        if args.render_onscreen:
-            env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
-            env_cfg["render_onscreen"] = True
-            env_cfg["camera_name"] = args.camera_name
-        if args.quick_preview:
-            params.setdefault("meta", {})["quick_debug"] = True
-            params.setdefault("logging", {})["optional_plots"] = False
-            params.setdefault("planner", {})["decode_each_iteration"] = False
-        if args.checkpoint:
-            params["model_kwargs"]["checkpoint"] = args.checkpoint
-        if args.model_name:
-            params["model_kwargs"]["pretrain_kwargs"]["encoder"]["model_name"] = args.model_name
-        if args.batch_size:
-            params["experiment"]["optimization"]["batch_size"] = args.batch_size
-        if args.folder:
-            params["folder"] = args.folder
-        if args.video_model_profile:
-            video_generation = params.get("video_generation")
-            if video_generation is None:
-                if params.get("eval_name") == "video_generation_path_planning":
-                    params["video_model_profile"] = args.video_model_profile
-                else:
-                    raise ValueError("--video-model-profile requires a video_generation section in the config")
-            else:
-                model_cfg = video_generation.setdefault("model", {})
-                profiles = model_cfg.get("profiles", {})
-                if args.video_model_profile not in profiles:
-                    raise ValueError(
-                        f"Unknown video model profile {args.video_model_profile!r}; "
-                        f"available profiles: {', '.join(profiles)}"
-                    )
-                model_cfg["profile"] = args.video_model_profile
-        if args.video_subtask:
+    # Load config (supports optional recursive `base_config` overlays)
+    params = OmegaConf.to_container(load_omegaconf_with_base(fname), resolve=False)
+    if args.eval_episodes is not None:
+        params.setdefault("meta", {})["eval_episodes"] = args.eval_episodes
+    if args.render_onscreen:
+        env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
+        env_cfg["render_onscreen"] = True
+        env_cfg["camera_name"] = args.camera_name
+    if args.quick_preview:
+        params.setdefault("meta", {})["quick_debug"] = True
+        params.setdefault("logging", {})["optional_plots"] = False
+        params.setdefault("planner", {})["decode_each_iteration"] = False
+    if args.checkpoint:
+        params["model_kwargs"]["checkpoint"] = args.checkpoint
+    if args.model_name:
+        params["model_kwargs"]["pretrain_kwargs"]["encoder"]["model_name"] = args.model_name
+    if args.batch_size:
+        params["experiment"]["optimization"]["batch_size"] = args.batch_size
+    if args.folder:
+        params["folder"] = args.folder
+    if args.video_model_profile:
+        video_generation = params.get("video_generation")
+        if video_generation is None:
             if params.get("eval_name") == "video_generation_path_planning":
-                params["video_subtask"] = args.video_subtask
+                params["video_model_profile"] = args.video_model_profile
             else:
-                env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
-                env_cfg["subtask"] = args.video_subtask
-        params["use_fsdp"] = args.use_fsdp
-        logger.info("loaded params...")
+                raise ValueError("--video-model-profile requires a video_generation section in the config")
+        else:
+            model_cfg = video_generation.setdefault("model", {})
+            profiles = model_cfg.get("profiles", {})
+            if args.video_model_profile not in profiles:
+                raise ValueError(
+                    f"Unknown video model profile {args.video_model_profile!r}; "
+                    f"available profiles: {', '.join(profiles)}"
+                )
+            model_cfg["profile"] = args.video_model_profile
+    if args.video_subtask:
+        if params.get("eval_name") == "video_generation_path_planning":
+            params["video_subtask"] = args.video_subtask
+        else:
+            env_cfg = params.setdefault("task_specification", {}).setdefault("env", {})
+            env_cfg["subtask"] = args.video_subtask
+    params["use_fsdp"] = args.use_fsdp
+    logger.info("loaded params...")
 
     if rank == 0:
         pprint.PrettyPrinter(indent=4).pprint(params)

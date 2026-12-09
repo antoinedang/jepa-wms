@@ -107,6 +107,8 @@ This split keeps generation and task-planning settings independent while allowin
 Each invocation creates a fresh UTC-timestamped run directory at `<folder>/<model-or-gen_model>/run_<timestamp>/`; existing runs are never reused. The standard comparison uses the selected video model, and generation-to-path-planning uses the selected generator model, both directly under `logs/video_generation_eval/<model-or-gen_model>/run_<timestamp>/`. The model directory name is the selected profile (or model ID when no profile is configured). The resolved config is written there before dataset/model initialization, so even an interrupted run records its settings and `run_output_dir`. Each episode directory contains `conditioning.png` (the exact RGB image sent to the model), `generated_raw.mp4` (model frames before resizing or temporal alignment), the expert reference, aligned generated video, side-by-side video, and JSON metadata with frame shapes and RGB ranges. Inspect the conditioning image first. If it looks correct but `generated_raw.mp4` is already corrupted, suspect the model/prompt or model decoding. If the raw video looks reasonable but the aligned output does not, inspect the resize/alignment path. The run directory contains per-episode `metrics.csv`, an aggregate `summary.json`, and the resolved evaluation config. Metrics include mean pixel error, PSNR, and V-JEPA 2 video-embedding cosine distance; LPIPS remains separately optional.
 
 The V-JEPA 2 distance is a learned representation comparison, not a calibrated success score; it does not establish that generated frames are executable robot states or measure simulator task success. The generated-goal RoboCasa eval separately reports simulator success for the path-following rollout.
+
+**Prompt ablation primary metric:** `vjepa2_dtw_cosine_distance` (also `prompt_ablation_score` in `summary.json`). Expert and generated videos are sampled independently (default 16 / 32 frames), each frame is embedded with V-JEPA via a duplicated 2-frame tubelet, then classical DTW aligns the sequences under cosine distance so speed/phase offsets are absorbed. Lower is better. The legacy whole-clip `vjepa2_video_embedding_cosine_distance` remains for reference.
 # Generated-goal RoboCasa path planning
 
 Composable experiment YAMLs (swap independently):
@@ -138,7 +140,35 @@ python -m evals.main \
 - `look_ahead: N` — goal is `progress_idx + N` in generated-frame index space (clamped)
 - `advance_when_close: true` — when the active planner objective cost (same as CEM: L2 / L1 / cosine) of the current obs vs the goal frame is below `close_threshold`, advance progress and retarget
 
-Prompt ablations: copy `configs/video_generation/prompts/robocasa_pnp_default.yaml`, change only prompt fields, point the wrapper `generation_config` at that file. Keep seed, profile, episodes, and subtask fixed.
+### Prompt ablations (do this before look-ahead sweeps)
+
+Robot task eval is **simulator success** (`env._check_success` / subtask gates: reach, lift, place within `place_threshold`). It is **not** expert-trajectory similarity. Use that as the decision metric for prompts too.
+
+Practical two-stage loop (prompt frozen later for look-ahead ablations):
+
+1. **Prompt screen (compare-only):** run `configs/video_generation/prompts/robocasa_pnp_compare_*.yaml` (or Runpod preset `prompt-compare-*`). **Rank by `vjepa2_dtw_cosine_distance`** (speed-tolerant). Keep seed/profile/episodes/subtask fixed.
+2. **Optional confirm (planning):** after freezing the best prompt, run `robocasa_pnp_prompt_*.yaml` / look-ahead sweeps and report simulator `path_following_success_rate`.
+
+Bundled prompt overlays (override only `video_generation.prompt`):
+
+| File | Intent |
+|---|---|
+| `prompts/robocasa_pnp_default.yaml` | Stage + consistency baseline |
+| `prompts/robocasa_pnp_terse.yaml` | Short caption |
+| `prompts/robocasa_pnp_outcome.yaml` | Final pose / place success language |
+| `prompts/robocasa_pnp_contact.yaml` | Grasp contact / no-drag physics |
+
+```bash
+# Compare-only screen (prompt overlay merges via base_config)
+python -m evals.main --fname configs/video_generation/prompts/robocasa_pnp_outcome.yaml \
+  --debug --eval-episodes 2 --video-model-profile wan22_ti2v_5b
+
+# Decision: generated-goal planning with that prompt frozen to final frame
+python -m evals.main --fname configs/evals/video_generation_path_planning/robocasa_pnp_prompt_outcome.yaml \
+  --debug --video-model-profile wan22_ti2v_5b
+```
+
+Keep seed, profile, episodes, and subtask fixed across a prompt sweep.
 
 Each episode retains the generation comparison files and adds:
 

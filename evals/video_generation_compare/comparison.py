@@ -282,9 +282,17 @@ def compare_episode(
                 distances.append(float(lpips_metric(ref_tensor.to(metric_device), gen_tensor.to(metric_device)).item()))
         episode_result["mean_lpips"] = float(np.mean(distances))
     if vjepa2_metric is not None:
+        # Clip-level distance on duration-matched frames (legacy / coarse screen).
         episode_result["vjepa2_video_embedding_cosine_distance"] = vjepa2_metric.distance(
             aligned_reference, aligned_generated
         )
+        # Primary prompt-ablation metric: per-frame V-JEPA embeddings + DTW, so
+        # speed / phase offsets do not dominate. Uses native-length streams.
+        alignment = str(getattr(vjepa2_metric, "config", {}).get("alignment", "dtw")).lower()
+        if alignment in {"dtw", "both", "true", "1"}:
+            episode_result["vjepa2_dtw_cosine_distance"] = vjepa2_metric.dtw_distance(
+                reference, generated_native
+            )
 
     with (episode_dir / "metadata.json").open("w") as metadata_file:
         json.dump(episode_result, metadata_file, indent=2)

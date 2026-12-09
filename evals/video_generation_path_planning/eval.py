@@ -25,27 +25,13 @@ from evals.video_generation_compare.comparison import (
 from evals.video_generation_compare.eval import _initialize_lpips, _save_results
 from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
 from evals.video_generation.goal_schedule import resolve_generated_goal_config
-from src.utils.yaml_utils import expand_env_vars
+from src.utils.yaml_utils import expand_env_vars, load_omegaconf_with_base
 
 log = logging.getLogger(__name__)
 
 
 def _load_config(config_path):
-    path = Path(config_path).expanduser()
-    if not path.is_absolute():
-        path = Path.cwd() / path
-    if not path.is_file():
-        raise FileNotFoundError(f"Evaluation config does not exist: {path}")
-    raw_config = OmegaConf.to_container(OmegaConf.load(path), resolve=False)
-    base_config_path = raw_config.pop("base_config", None)
-    config = OmegaConf.create(expand_env_vars(raw_config))
-    if base_config_path is None:
-        return config
-
-    base_path = Path(base_config_path).expanduser()
-    if not base_path.is_absolute():
-        base_path = path.parent / base_path
-    return OmegaConf.merge(_load_config(base_path), config)
+    return load_omegaconf_with_base(config_path)
 
 
 def _validate_configs(generation_cfg, planning_cfg):

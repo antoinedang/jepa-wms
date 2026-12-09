@@ -1,0 +1,9 @@
+# Paper reproduction on Runpod: expert-demo goals + portable JEPA-WM checkpoint.
+base_config: place_L2_cem_sourcedset_H3_nas1_maxnorm005_scaleact_repeat5_fskip5_max60_ctxt2.yaml
+model_kwargs:
+  checkpoint: ${JEPAWM_CKPT}/jepa_wm_droid.pth.tar
+meta:
+  # Paper-ish episode budget; override with --eval-episodes for cheaper checks.
+  eval_episodes: 32
+logging:
+  optional_plots: false
