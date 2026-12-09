@@ -9,7 +9,9 @@
 
 import os
 import re
+from pathlib import Path
 
+from omegaconf import OmegaConf
 from ruamel.yaml import YAML
 
 from src.utils.logging import get_logger
@@ -80,6 +82,30 @@ def load_yaml(file_path):
     with open(file_path, "r") as f:
         data = _yaml.load(f)
     return expand_env_vars(data)
+
+
+def load_omegaconf_with_base(config_path):
+    """Load a YAML config, recursively merging optional `base_config` overlays.
+
+    Relative `base_config` paths resolve against the overlay file's directory.
+    Environment placeholders (`${VAR}`) are expanded after each file load.
+    """
+    path = Path(config_path).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    if not path.is_file():
+        raise FileNotFoundError(f"Evaluation config does not exist: {path}")
+
+    raw_config = OmegaConf.to_container(OmegaConf.load(path), resolve=False)
+    base_config_path = raw_config.pop("base_config", None)
+    config = OmegaConf.create(expand_env_vars(raw_config))
+    if base_config_path is None:
+        return config
+
+    base_path = Path(base_config_path).expanduser()
+    if not base_path.is_absolute():
+        base_path = path.parent / base_path
+    return OmegaConf.merge(load_omegaconf_with_base(base_path), config)
 
 
 def dump_yaml(data, file_path):

@@ -9,7 +9,11 @@ from evals.video_generation_compare.comparison import (
     create_unique_run_dir,
     model_output_name,
 )
-from evals.video_generation_compare.metrics import VJEPA2VideoEmbeddingMetric
+from evals.video_generation_compare.metrics import (
+    VJEPA2VideoEmbeddingMetric,
+    dtw_normalized_cosine_distance,
+)
+from src.utils.yaml_utils import load_omegaconf_with_base
 
 
 def test_prompt_renders_task_and_subtask_descriptions():
@@ -26,6 +30,19 @@ def test_prompt_renders_task_and_subtask_descriptions():
     )
 
     assert prompt == "robot arm: move the red mug; set the red mug on the target"
+
+
+def test_prompt_overlay_yaml_merges_base_config():
+    cfg = load_omegaconf_with_base("configs/video_generation/prompts/robocasa_pnp_outcome.yaml")
+    assert cfg.eval_name == "video_generation_compare"
+    assert "final object pose" in cfg.video_generation.prompt.prompt_template
+    assert "wan22_ti2v_5b" in cfg.video_generation.model.profiles
+    prompt = build_task_prompt(
+        cfg.video_generation.prompt,
+        "robocasa-PnPCounterTop",
+        "place",
+    )
+    assert "resting stably" in prompt
 
 
 def test_video_output_conversion_accepts_batched_rgb_arrays():
@@ -86,3 +103,55 @@ def test_vjepa2_video_metric_distinguishes_different_clip_embeddings():
 
     assert metric.distance(expert, expert) < 1e-6
     assert metric.distance(expert, generated) > 0.9
+
+
+def test_dtw_is_zero_for_identical_sequences_and_tolerant_of_speed_change():
+    # Constant-color frame embeddings → identical sequences align with zero cost.
+    expert = np.stack([np.array([1.0, 0.0]), np.array([0.0, 1.0]), np.array([1.0, 1.0])])
+    assert dtw_normalized_cosine_distance(expert, expert) < 1e-6
+
+    # Same visual states held longer in generated (speed change) should still align cheaply.
+    generated = np.stack(
+        [
+            np.array([1.0, 0.0]),
+            np.array([1.0, 0.0]),
+            np.array([0.0, 1.0]),
+            np.array([0.0, 1.0]),
+            np.array([1.0, 1.0]),
+            np.array([1.0, 1.0]),
+        ]
+    )
+    assert dtw_normalized_cosine_distance(expert, generated) < 1e-5
+
+    unrelated = np.stack([np.array([-1.0, 0.0]), np.array([0.0, -1.0]), np.array([-1.0, -1.0])])
+    assert dtw_normalized_cosine_distance(expert, unrelated) > 0.5
+
+
+def test_vjepa2_dtw_distance_handles_repeated_frames_as_speed_change():
+    class MeanColorEncoder(torch.nn.Module):
+        def forward(self, video):
+            # video: (B, C, T, H, W)
+            return video.mean(dim=(2, 3, 4)).unsqueeze(1)
+
+    metric = VJEPA2VideoEmbeddingMetric(
+        MeanColorEncoder(),
+        {
+            "num_frames": 4,
+            "generated_num_frames": 8,
+            "image_size": 4,
+            "mean": [0.0] * 3,
+            "std": [1.0] * 3,
+            "frame_embed_batch_size": 4,
+        },
+        device="cpu",
+    )
+    expert = [
+        np.full((4, 4, 3), [255, 0, 0], dtype=np.uint8),
+        np.full((4, 4, 3), [0, 255, 0], dtype=np.uint8),
+        np.full((4, 4, 3), [0, 0, 255], dtype=np.uint8),
+        np.full((4, 4, 3), [255, 255, 0], dtype=np.uint8),
+    ]
+    # Same color progression, each frame held twice (2x slower).
+    generated = [frame for frame in expert for _ in range(2)]
+    assert metric.dtw_distance(expert, expert) < 1e-5
+    assert metric.dtw_distance(expert, generated) < 1e-5

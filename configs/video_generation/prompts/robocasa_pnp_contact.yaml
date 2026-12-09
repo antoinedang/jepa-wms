@@ -1,0 +1,22 @@
+# Prompt ablation: emphasize grasp contact, lift clearance, and no-slide physics.
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}. Prioritize correct contact: fingers close around the
+      {object_description} before lifting; the object is carried in the gripper, never
+      sliding or rolling across the counter; when placing, lower until supported then open
+      the gripper. Smooth, physically plausible motion; no teleporting or morphing.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and ends on a visibly clear spot
+        on the same countertop after a true pick-and-place (grasp, lift, carry, set down).
+    subtask_descriptions:
+      reach: The gripper approaches the {object_description} without contacting or moving it.
+      pick: Fingers close firmly around the {object_description}, then lift it fully clear of the counter without dragging.
+      place: While still grasping, carry the {object_description} above the clear spot, lower until contact with the counter, open the gripper, and withdraw.
+      reach-pick: Approach without contact, then grasp and lift the {object_description} clear without dragging.
+      pick-place: Grasp and lift without dragging, carry while held, then set down and release on the clear counter spot.
+      reach-pick-place: Approach, grasp without dragging, lift clear, carry while held, set down, and release on the clear counter spot.

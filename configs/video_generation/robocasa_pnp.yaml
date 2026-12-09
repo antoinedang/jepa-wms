@@ -153,6 +153,9 @@ comparison:
     lpips: false # Also compute learned perceptual distance; requires loading the LPIPS metric network.
     vjepa2_embedding:
       enabled: true # Compute clip-level cosine distance with a pretrained V-JEPA 2-family video encoder.
+      # Prompt ablation primary metric: per-frame embeddings + DTW (speed/phase tolerant).
+      # Set alignment: clip to disable DTW and keep only the legacy whole-clip distance.
+      alignment: dtw
       hub_repo: facebookresearch/vjepa2 # Torch Hub repo; its code is reused from the local Hub cache.
       hub_model: vjepa2_1_vit_base_384 # Smaller V-JEPA 2.1 ViT-Base backbone; see README for other matched options.
       pretrained: true # Load weights from checkpoint_url; the checkpoint is cached locally after its first download.
@@ -160,4 +163,6 @@ comparison:
       checkpoint_url: https://dl.fbaipublicfiles.com/vjepa2/vjepa2_1_vitb_dist_vitG_384.pt # Public V-JEPA 2.1 ViT-Base-384 distilled weights.
       checkpoint_key: ema_encoder # EMA encoder weights in this V-JEPA 2.1 distilled checkpoint.
       image_size: 384 # V-JEPA 2.1 input resolution; set to 256 with the V-JEPA 2.0 override.
-      num_frames: 16 # Uniformly sample this many frames per video; must be even for tubelet size 2.
+      num_frames: 16 # Expert anchors for DTW / clip sample count; must be even for tubelet size 2.
+      generated_num_frames: 32 # Denser generated sampling so DTW can absorb speed changes.
+      frame_embed_batch_size: 8 # Per-frame encode batch size for DTW.

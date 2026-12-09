@@ -1,0 +1,18 @@
+# Prompt ablation: short caption. Same models/data as robocasa_pnp.yaml.
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a Panda arm in a kitchen, fixed camera
+    prompt_template: >-
+      Fixed-camera video of {robot_description}. {task_description}
+      {subtask_description}
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        Move the {object_description} to a clear spot on the same countertop.
+    subtask_descriptions:
+      reach: Reach the {object_description}.
+      pick: Grasp and lift the {object_description}.
+      place: Carry, set down, and release the {object_description} on the counter.
+      reach-pick: Reach, grasp, and lift the {object_description}.
+      pick-place: Grasp, lift, carry, and place the {object_description}.
+      reach-pick-place: Reach, grasp, lift, carry, and place the {object_description}.

@@ -47,6 +47,11 @@ def _save_results(output_dir, results):
     metric_key = "vjepa2_video_embedding_cosine_distance"
     if metric_key in results[0]:
         summary[metric_key] = float(np.mean([result[metric_key] for result in results]))
+    dtw_key = "vjepa2_dtw_cosine_distance"
+    if dtw_key in results[0]:
+        summary[dtw_key] = float(np.mean([result[dtw_key] for result in results]))
+        # Prompt-ablation ranking key (lower is better).
+        summary["prompt_ablation_score"] = summary[dtw_key]
     path_success_key = "path_following_success"
     if path_success_key in results[0]:
         summary["path_following_success_rate"] = float(np.mean([result[path_success_key] for result in results]))

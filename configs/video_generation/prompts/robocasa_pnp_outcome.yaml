@@ -1,0 +1,23 @@
+# Prompt ablation: emphasize final object pose / place success, less motion choreography.
+# Aligns with RoboCasa place success (object within place_threshold of goal), not expert path shape.
+base_config: ../robocasa_pnp.yaml
+video_generation:
+  prompt:
+    robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Stage: {subtask_description}. Focus on a clear, correct final object pose on the
+      counter; motion may be simple as long as the object ends supported on a clear spot.
+      Keep the robot, object, and scene identity fixed; no teleporting or morphing.
+    task_descriptions:
+      robocasa-PnPCounterTop: >-
+        The {object_description} starts on the countertop and must finish resting on a
+        visibly clear spot on the same countertop, clearly away from its start. Success is
+        the final placed pose, not matching any particular path.
+    subtask_descriptions:
+      reach: End with the gripper near the {object_description}, object still on the counter.
+      pick: End with the {object_description} grasped and lifted clear of the counter.
+      place: End with the {object_description} resting stably on a clear counter spot and the gripper withdrawn.
+      reach-pick: End with the {object_description} grasped and lifted clear of the counter.
+      pick-place: End with the {object_description} resting stably on a clear counter spot after a grasp and carry.
+      reach-pick-place: End with the {object_description} resting stably on a clear counter spot after approach, grasp, lift, and carry.

@@ -1,0 +1,12 @@
+# Paper-budget planning with terse prompt (final-frame goals).
+eval_name: video_generation_path_planning
+folder: ${JEPAWM_LOGS}/video_generation_eval
+generation_config: configs/video_generation/prompts/robocasa_pnp_terse.yaml
+planning_config: configs/evals/video_generation_path_planning/robocasa_pnp_planning_runpod.yaml
+generated_goal:
+  look_ahead: -1
+  advance_when_close: false
+  close_threshold: 0.5
+meta:
+  seed: 1
+  eval_episodes: 8

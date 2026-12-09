@@ -1,0 +1,4 @@
+# Compare-only prompt ablation entry (DTW V-JEPA distance is the ranking metric).
+base_config: robocasa_pnp_default.yaml
+meta:
+  eval_episodes: 8
