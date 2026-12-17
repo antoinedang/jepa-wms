@@ -17,6 +17,7 @@ from evals.simu_env_planning.planning.plan_evaluator import PlanEvaluator
 from evals.utils import make_datasets
 from evals.video_generation.generator import create_generator, resolve_model_config
 from evals.video_generation_compare.comparison import (
+    attach_run_log,
     compare_episode,
     create_unique_run_dir,
     model_output_name,
@@ -184,6 +185,7 @@ def main(args_eval, resume_preempt=False):
     output_folder = wrapper_cfg.get("folder", generation_cfg.get("folder"))
     generation_model = OmegaConf.to_container(generation_cfg.video_generation.model, resolve=True)
     output_dir = create_unique_run_dir(Path(output_folder) / model_output_name(generation_model))
+    attach_run_log(output_dir)
     for name, config in (
         ("wrapper_config", wrapper_cfg),
         ("generation_config", generation_cfg),

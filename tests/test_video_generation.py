@@ -6,6 +6,7 @@ from evals.video_generation.prompts import build_task_prompt
 from evals.video_generation_compare.comparison import (
     _frame_metrics,
     _resample_frames,
+    attach_run_log,
     create_unique_run_dir,
     model_output_name,
 )
@@ -174,6 +175,23 @@ def test_each_eval_gets_a_new_run_directory(tmp_path):
     assert first_run != second_run
     assert first_run.is_dir()
     assert second_run.is_dir()
+
+
+def test_attach_run_log_tees_stdout(tmp_path):
+    import sys
+
+    run_dir = create_unique_run_dir(tmp_path / "logged")
+    original_stdout, original_stderr = sys.stdout, sys.stderr
+    try:
+        log_path = attach_run_log(run_dir)
+        print("hello-from-eval")
+        sys.stdout.flush()
+        assert log_path.is_file()
+        text = log_path.read_text(encoding="utf-8")
+        assert "hello-from-eval" in text
+        assert "run log attached" in text
+    finally:
+        sys.stdout, sys.stderr = original_stdout, original_stderr
 
 
 def test_model_output_directory_uses_profile_or_safe_model_id():
