@@ -1,5 +1,8 @@
 # Fast planning overrides layered on the paper RoboCasa place config.
 base_config: ../simu_env_planning/rcasa_custom/jepa-wm/place_L2_cem_sourcedset_H3_nas1_maxnorm005_scaleact_repeat5_fskip5_max60_ctxt2.yaml
+model_kwargs:
+  # Portable ckpt (same as runpod planning); paper base uses relative jepa-latest.pth.tar.
+  checkpoint: ${JEPAWM_CKPT}/jepa_wm_droid.pth.tar
 meta:
   eval_episodes: 1
 logging:

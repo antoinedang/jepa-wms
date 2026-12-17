@@ -6,6 +6,7 @@ from evals.video_generation.prompts import build_task_prompt
 from evals.video_generation_compare.comparison import (
     _frame_metrics,
     _resample_frames,
+    attach_run_log,
     create_unique_run_dir,
     model_output_name,
 )
@@ -43,6 +44,34 @@ def test_prompt_overlay_yaml_merges_base_config():
         "place",
     )
     assert "resting stably" in prompt
+
+
+def test_negative_heavy_overrides_profile_sampling_knobs():
+    """Prompt ablations must be able to replace profile negative_prompt / guidance."""
+    from omegaconf import OmegaConf
+
+    from evals.video_generation.generator import resolve_model_config
+
+    base = load_omegaconf_with_base("configs/video_generation/robocasa_pnp.yaml")
+    overlay = load_omegaconf_with_base(
+        "configs/video_generation/prompts/robocasa_pnp_negative_heavy.yaml"
+    )
+    base_resolved = resolve_model_config(
+        OmegaConf.to_container(base.video_generation.model, resolve=True)
+    )
+    overlay_resolved = resolve_model_config(
+        OmegaConf.to_container(overlay.video_generation.model, resolve=True)
+    )
+    assert float(overlay_resolved["guidance_scale"]) == 6.0
+    assert "floating unsupported objects" in overlay_resolved["negative_prompt"]
+    assert "duplicated grippers" in overlay_resolved["negative_prompt"]
+    # Positive template stays clean (no stuffed "Avoid these failure modes").
+    assert "Avoid these failure modes" not in overlay.video_generation.prompt.prompt_template
+    # Overlay negative must differ from the stock profile string.
+    assert overlay_resolved["negative_prompt"] != base_resolved["negative_prompt"]
+    # Profile identity still selected.
+    assert overlay.video_generation.model.profile == "wan22_ti2v_5b"
+    assert overlay_resolved["model_id"] == base_resolved["model_id"]
 
 
 def test_sota_model_profiles_and_prompt_overlays_exist():
@@ -174,6 +203,23 @@ def test_each_eval_gets_a_new_run_directory(tmp_path):
     assert first_run != second_run
     assert first_run.is_dir()
     assert second_run.is_dir()
+
+
+def test_attach_run_log_tees_stdout(tmp_path):
+    import sys
+
+    run_dir = create_unique_run_dir(tmp_path / "logged")
+    original_stdout, original_stderr = sys.stdout, sys.stderr
+    try:
+        log_path = attach_run_log(run_dir)
+        print("hello-from-eval")
+        sys.stdout.flush()
+        assert log_path.is_file()
+        text = log_path.read_text(encoding="utf-8")
+        assert "hello-from-eval" in text
+        assert "run log attached" in text
+    finally:
+        sys.stdout, sys.stderr = original_stdout, original_stderr
 
 
 def test_model_output_directory_uses_profile_or_safe_model_id():

@@ -1,7 +1,9 @@
 """Episode sampling, video alignment, and artifacts for comparison evals."""
 
 import json
+import logging
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -28,6 +30,61 @@ def create_unique_run_dir(base_dir):
             run_dir = base_dir / f"run_{timestamp}_{collision}"
         else:
             return run_dir
+
+
+class _TeeStream:
+    """Mirror writes to the original stream and a run log file (line-buffered)."""
+
+    def __init__(self, primary, log_file):
+        self._primary = primary
+        self._log_file = log_file
+
+    def write(self, data):
+        self._primary.write(data)
+        self._log_file.write(data)
+        self.flush()
+        return len(data)
+
+    def flush(self):
+        self._primary.flush()
+        self._log_file.flush()
+
+    def isatty(self):
+        return bool(getattr(self._primary, "isatty", lambda: False)())
+
+    def fileno(self):
+        return self._primary.fileno()
+
+    @property
+    def encoding(self):
+        return getattr(self._primary, "encoding", "utf-8")
+
+
+def attach_run_log(run_dir, filename="run.log"):
+    """Tee stdout/stderr into the run directory so logs survive an SSH drop.
+
+    `evals.main` configures logging to the console streams, so teeing those
+    captures both `logging` output and plain `print` without duplicating lines.
+    """
+    run_dir = Path(run_dir)
+    log_path = run_dir / filename
+    if isinstance(sys.stdout, _TeeStream) and isinstance(sys.stderr, _TeeStream):
+        # Already attached in this process (e.g. nested call); keep the existing tee.
+        logging.getLogger(__name__).info("Run log already attached (%s)", log_path)
+        return log_path
+
+    # line_buffering=True so a dead SSH session still leaves recent lines on disk
+    log_file = log_path.open("a", encoding="utf-8", buffering=1)
+    log_file.write(f"=== run log attached {datetime.now(timezone.utc).isoformat()} ===\n")
+    log_file.flush()
+
+    if not isinstance(sys.stdout, _TeeStream):
+        sys.stdout = _TeeStream(sys.stdout, log_file)
+    if not isinstance(sys.stderr, _TeeStream):
+        sys.stderr = _TeeStream(sys.stderr, log_file)
+
+    logging.getLogger(__name__).info("Writing run log to %s", log_path)
+    return log_path
 
 
 def model_output_name(model_config):

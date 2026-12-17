@@ -1,16 +1,24 @@
-# Prompt ablation: same positive language as default, but stronger negatives live in the
-# selected model profile; this overlay adds failure-mode language into the positive prompt.
+# Prompt ablation: stronger classifier-free *negative_prompt* (and slightly higher CFG).
+# Positive language matches default — do NOT stuff "avoid ..." into the positive template;
+# Diffusers reads negatives from video_generation.model.negative_prompt via resolve_model_config
+# ({**profile, **top-level model keys}), so this overlay wins over the selected profile.
 base_config: ../robocasa_pnp.yaml
 video_generation:
+  model:
+    guidance_scale: 6.0
+    negative_prompt: >-
+      色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
+      blurry, flickering, morphing objects, discontinuous motion, teleporting, jumping frames,
+      sliding without grasp, object melting, floating unsupported objects, objects passing through
+      the counter, extra limbs, duplicated grippers, camera shake, zoom, pan, cut, text overlays,
+      watermarks, subtitles, cartoon, low quality, JPEG artifacts
   prompt:
     robot_description: a 7-axis Panda robot arm viewed by a fixed external kitchen camera
     prompt_template: >-
       A continuous fixed-camera video shows {robot_description}. Task: {task_description}
-      Stage: {subtask_description}. The robot moves the {object_description} with its gripper
-      using smooth, physically plausible motion. Avoid these failure modes: blurry frames,
-      flickering, morphing objects, discontinuous jumps, teleporting, sliding without a grasp,
-      floating unsupported objects, extra limbs, camera shake, text overlays. The robot, object,
-      and scene remain consistent.
+      Stage: {subtask_description}. The robot moves the {object_description} with its
+      gripper using smooth, physically plausible motion. The robot, object, and scene
+      remain consistent; nothing teleports or morphs.
     task_descriptions:
       robocasa-PnPCounterTop: >-
         The {object_description} starts on the countertop and ends on a visibly clear spot

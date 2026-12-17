@@ -89,10 +89,14 @@ video-generation = [
     "protobuf==6.33.5",
     "sentencepiece",
     "tiktoken",
+    "ftfy",  # required by Wan Diffusers prompt cleaning
+    "torchmetrics",  # required by DINOv3 hubconf (eval.utils import chain)
 ]
 
 [tool.uv.sources]
-metaworld = { git = "https://github.com/Farama-Foundation/Metaworld.git", branch = "master" }
+# main/v3.1.2 needs Python>=3.11; v3.1.1 pins mujoco==3.3.0 (clashes with dm-control).
+# v3.0.0 stays on Python 3.10 and mujoco>=3.0.0.
+metaworld = { git = "https://github.com/Farama-Foundation/Metaworld.git", tag = "v3.0.0" }
 d4rl = { git = "git+https://github.com/Farama-Foundation/D4RL.git", branch = "master" }
 
 # NOTE: robocasa and robosuite must be installed manually from source.
