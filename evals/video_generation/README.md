@@ -88,9 +88,17 @@ done
 
 ### 4. Prompt Ablation
 
-Copy `configs/video_generation/robocasa_pnp.yaml` for each prompt variant. Change only `video_generation.prompt.prompt_template`; keep the profile, seed, episode count, and subtask fixed. Launch each copy with `--fname path/to/prompt_variant.yaml`. Each invocation receives a unique timestamped run directory under the selected model. For example, compare the default action-oriented prompt with a shorter instruction that names only the target manipulation.
+Use the overlays under `configs/video_generation/prompts/`. They `base_config`-merge on top of `robocasa_pnp.yaml`. Keep seed, episode count, and subtask fixed across a sweep.
 
-The launcher also accepts `--video-model-profile` and `--video-subtask` overrides, so model and stage sweeps do not require editing the base YAML. The selected profile names the model directory; other generation settings (resolution, frame count, inference steps, guidance, negative prompt, dtype, and offload) are controlled by the profile in the YAML.
+Override any of:
+- `video_generation.prompt.*` — positive template / task / subtask descriptions
+- `video_generation.model.negative_prompt`, `guidance_scale`, `num_inference_steps`, `width`, `height`, `num_frames`, … — sampling knobs
+
+`resolve_model_config` applies `{**selected_profile, **top_level_model_keys}`, so overlay `model:` keys win over the active `--video-model-profile`. Example: `prompts/robocasa_pnp_negative_heavy.yaml` raises CFG and replaces the profile negative string; it does **not** stuff “avoid …” into the positive template.
+
+Profile hyperparams are sourced from HF model cards / Diffusers pipeline defaults unless marked budget (cheaper geometry or steps for 8-ep screens). See comments on each profile in `robocasa_pnp.yaml`.
+
+The launcher also accepts `--video-model-profile` and `--video-subtask` overrides. The selected profile names the model output directory.
 
 The profile list is an initial set of general video-generation candidates, not a ranking or a claim that any one is best for robot manipulation. Compare identical sampled simulator starts and seeds across profiles. The YAML controls prompt construction and optional LPIPS calculation.
 
@@ -126,7 +134,7 @@ Composable experiment YAMLs (swap independently):
 |---|---|---|
 | Wrapper | Eval glue + `generated_goal` look-ahead | Smoke: `robocasa_pnp.yaml`; paper/final-frame: `robocasa_pnp_paper.yaml` / `robocasa_pnp_runpod.yaml`; look-ahead: `robocasa_pnp_lookahead{5,10,20}.yaml` (8 eps, paper CEM, decode off) |
 | Generation | Models, sampling, metrics | `configs/video_generation/robocasa_pnp.yaml` |
-| Prompt variant | Override only `video_generation.prompt` via `base_config` | `prompts/robocasa_pnp_{default,terse,outcome,contact,physics,camera_lock,spatial,negative_heavy}.yaml` |
+| Prompt variant | Override `video_generation.prompt` and/or sampling keys under `video_generation.model` via `base_config` | `prompts/robocasa_pnp_{default,terse,outcome,contact,physics,camera_lock,spatial,negative_heavy}.yaml` |
 | Planning | CEM / episode budget | Smoke: `robocasa_pnp_planning_smoke.yaml`; paper: `robocasa_pnp_planning_runpod.yaml` (15×300, `decode_each_iteration: false`) |
 
 The wrapper runs comparison, then asks the world-model planner to follow generated-video goals. Task/subtask/camera must match between generation and planning configs; both need RGB with `obs_concat_channels: false`.

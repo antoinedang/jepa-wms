@@ -46,6 +46,34 @@ def test_prompt_overlay_yaml_merges_base_config():
     assert "resting stably" in prompt
 
 
+def test_negative_heavy_overrides_profile_sampling_knobs():
+    """Prompt ablations must be able to replace profile negative_prompt / guidance."""
+    from omegaconf import OmegaConf
+
+    from evals.video_generation.generator import resolve_model_config
+
+    base = load_omegaconf_with_base("configs/video_generation/robocasa_pnp.yaml")
+    overlay = load_omegaconf_with_base(
+        "configs/video_generation/prompts/robocasa_pnp_negative_heavy.yaml"
+    )
+    base_resolved = resolve_model_config(
+        OmegaConf.to_container(base.video_generation.model, resolve=True)
+    )
+    overlay_resolved = resolve_model_config(
+        OmegaConf.to_container(overlay.video_generation.model, resolve=True)
+    )
+    assert float(overlay_resolved["guidance_scale"]) == 6.0
+    assert "floating unsupported objects" in overlay_resolved["negative_prompt"]
+    assert "duplicated grippers" in overlay_resolved["negative_prompt"]
+    # Positive template stays clean (no stuffed "Avoid these failure modes").
+    assert "Avoid these failure modes" not in overlay.video_generation.prompt.prompt_template
+    # Overlay negative must differ from the stock profile string.
+    assert overlay_resolved["negative_prompt"] != base_resolved["negative_prompt"]
+    # Profile identity still selected.
+    assert overlay.video_generation.model.profile == "wan22_ti2v_5b"
+    assert overlay_resolved["model_id"] == base_resolved["model_id"]
+
+
 def test_sota_model_profiles_and_prompt_overlays_exist():
     cfg = load_omegaconf_with_base("configs/video_generation/robocasa_pnp.yaml")
     profiles = set(cfg.video_generation.model.profiles.keys())

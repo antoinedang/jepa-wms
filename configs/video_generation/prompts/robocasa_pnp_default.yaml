@@ -1,4 +1,7 @@
-# Prompt-ablation scaffold: override only video_generation.prompt; keep models/data fixed.
+# Prompt-ablation scaffold. Keep data/seed/episodes fixed; override:
+#   - video_generation.prompt.* (positive template / descriptions)
+#   - video_generation.model.{negative_prompt,guidance_scale,num_inference_steps,...}
+#     Top-level model keys win over the selected profile (resolve_model_config).
 # Point a path-planning wrapper's generation_config here (or a copy) for prompt sweeps.
 base_config: ../robocasa_pnp.yaml
 video_generation:

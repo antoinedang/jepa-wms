@@ -58,35 +58,47 @@ video_generation:
   model:
     backend: diffusers # Backend adapter; model weights load lazily on first generation request.
     profile: wan22_ti2v_5b # Default key under profiles; CLI can override with --video-model-profile.
-    # Optional top-level overrides (for example device: cuda:0) apply to the selected profile.
-    # Shared physically grounded negatives (robot I2V / V-Dreamer-style failure modes).
-    # Profiles may override; used as the default string below.
+    # Merge order (resolve_model_config): selected profile, then any top-level keys here win.
+    # Prompt ablations may therefore override negative_prompt / guidance_scale /
+    # num_inference_steps / width / height / num_frames without editing profiles.
+    #
+    # Hyperparam provenance (per profile comments):
+    #   - guidance_scale / num_inference_steps: HF model card or Diffusers pipeline defaults
+    #     unless marked "budget" (intentionally cheaper for 8-ep screens).
+    #   - width/height/num_frames: often budget vs card (Wan card is 1280x704 / 121 frames).
+    #   - negative_prompt: Wan uses the official Chinese card string + English robot-I2V
+    #     failure modes; other families use card/community negatives + the same robot terms.
     profiles:
       # --- Primary SOTA screen (compare-only first) ---
+      # Wan2.2-TI2V-5B card: https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers
+      #   official: steps=50, guidance=5.0, 1280x704, frames=121, Chinese negative below.
       wan22_ti2v_5b_quality:
         family: wan_i2v
         model_id: Wan-AI/Wan2.2-TI2V-5B-Diffusers
         dtype: bfloat16
         cpu_offload: true
-        width: 480
+        width: 480 # budget vs card 1280 (square RoboCasa view)
         height: 480
-        num_frames: 49
-        num_inference_steps: 40
-        guidance_scale: 6.0
+        num_frames: 49 # budget vs card 121; Wan VAE wants 4n+1
+        num_inference_steps: 50 # HF card default
+        guidance_scale: 6.0 # slightly above card 5.0 for stricter prompt following
         negative_prompt: >-
+          色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
-          sliding without grasp, object melting, extra limbs, camera shake, text overlays
+          sliding without grasp, object melting, floating unsupported objects, extra limbs,
+          camera shake, text overlays
       wan22_ti2v_5b:
         family: wan_i2v # Selects the Diffusers pipeline call convention.
         model_id: Wan-AI/Wan2.2-TI2V-5B-Diffusers # Hugging Face model repository or local Diffusers directory.
         dtype: bfloat16 # Torch weight/inference precision.
         cpu_offload: true # Offload model modules between CPU/GPU to reduce peak accelerator memory.
-        width: 480 # Generated frame width in pixels.
-        height: 480 # Generated frame height in pixels.
-        num_frames: 49 # Generated clip length; model families may constrain valid frame counts.
-        num_inference_steps: 30 # Denoising iterations; higher values generally cost more time.
-        guidance_scale: 5.0 # Strength of text-prompt guidance.
+        width: 480 # budget vs card 1280
+        height: 480
+        num_frames: 49 # budget vs card 121
+        num_inference_steps: 50 # HF card / Diffusers WanPipeline default
+        guidance_scale: 5.0 # HF card default
         negative_prompt: >-
+          色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
           sliding without grasp, object melting, camera shake
       wan22_ti2v_5b_fast:
@@ -96,10 +108,12 @@ video_generation:
         cpu_offload: true
         width: 480
         height: 480
-        num_frames: 33
-        num_inference_steps: 20
-        guidance_scale: 4.0
-        negative_prompt: blurry, flickering, morphing objects, discontinuous motion, teleporting
+        num_frames: 33 # budget speed profile (still 4n+1)
+        num_inference_steps: 20 # budget (card 50)
+        guidance_scale: 4.0 # budget (card 5.0)
+        negative_prompt: >-
+          色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
+          blurry, flickering, morphing objects, discontinuous motion, teleporting
       wan22_i2v_a14b:
         family: wan_i2v
         model_id: Wan-AI/Wan2.2-I2V-A14B-Diffusers
@@ -108,13 +122,14 @@ video_generation:
         width: 480
         height: 480
         num_frames: 49
-        num_inference_steps: 30
+        num_inference_steps: 50 # align with Wan Diffusers default
         guidance_scale: 5.0
         negative_prompt: >-
+          色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
           sliding without grasp, object melting, camera shake
       cosmos_predict2_2b_480p:
-        # NVIDIA Cosmos Predict2 Video2World (image+text → video). Needs recent Diffusers.
+        # NVIDIA Cosmos Predict2 Video2World; guidance/neg from Diffusers Cosmos examples.
         family: cosmos_v2w
         model_id: nvidia/Cosmos-Predict2-2B-Video2World
         dtype: bfloat16
@@ -122,7 +137,7 @@ video_generation:
         width: 480
         height: 480
         num_frames: 33
-        num_inference_steps: 30
+        num_inference_steps: 30 # Diffusers Cosmos examples commonly use ~30–35
         guidance_scale: 7.0
         negative_prompt: >-
           The video captures a game playing, overexposed, static, blurred details, subtitles,
@@ -130,7 +145,7 @@ video_generation:
           JPEG compression residue, ugly, mutilated, redundant fingers, poorly painted hands,
           poorly painted faces, deformed, disfigured, deformed limbs, fused fingers, cluttered
           background, three legs, many people in the background, walking backwards, teleporting
-          objects, morphing objects
+          objects, morphing objects, sliding without grasp, object melting
       cosmos_predict2_14b_480p:
         family: cosmos_v2w
         model_id: nvidia/Cosmos-Predict2-14B-Video2World
@@ -147,7 +162,7 @@ video_generation:
           JPEG compression residue, ugly, mutilated, redundant fingers, poorly painted hands,
           poorly painted faces, deformed, disfigured, deformed limbs, fused fingers, cluttered
           background, three legs, many people in the background, walking backwards, teleporting
-          objects, morphing objects
+          objects, morphing objects, sliding without grasp, object melting
       hunyuan_i2v_720p:
         # HunyuanVideo I2V (community Diffusers). Prefer 48GB+; offload enabled.
         family: hunyuan_i2v
@@ -160,13 +175,16 @@ video_generation:
         width: 720
         height: 480
         num_frames: 49
-        num_inference_steps: 30
+        num_inference_steps: 30 # community examples; not a single HF card default
         guidance_scale: 6.0
         true_cfg_scale: 1.0
         negative_prompt: >-
           Aerial view, aerial view, overexposed, low quality, deformation, a poor composition,
-          bad hands, bad teeth, bad eyes, bad limbs, morphing, teleporting, discontinuous motion
+          bad hands, bad teeth, bad eyes, bad limbs, morphing, teleporting, discontinuous motion,
+          sliding without grasp, object melting
       ltx_video_098:
+        # Lightricks/LTX-Video-0.9.8-dev (non-distilled). Diffusers notes: non-distilled ~guidance 5;
+        # distilled variants want guidance_scale=1.0 and ~8 steps — use a distilled id if switching.
         family: ltx_i2v
         model_id: Lightricks/LTX-Video-0.9.8-dev
         dtype: bfloat16
@@ -187,10 +205,11 @@ video_generation:
         width: 480
         height: 480
         num_frames: 33
-        num_inference_steps: 20
+        num_inference_steps: 20 # budget speed profile
         guidance_scale: 4.0
         negative_prompt: blurry, flickering, morphing objects, discontinuous motion, teleporting
       svd:
+        # Stability SVD-XT Diffusers defaults: frames=14, guidance 1→3, motion_bucket=127.
         family: svd_i2v
         model_id: stabilityai/stable-video-diffusion-img2vid-xt
         dtype: float16
@@ -199,13 +218,14 @@ video_generation:
         width: 576
         height: 576
         num_frames: 14
-        num_inference_steps: 20
+        num_inference_steps: 25 # Diffusers SVD examples commonly use 25 (was 20)
         min_guidance_scale: 1.0
         max_guidance_scale: 3.0
         motion_bucket_id: 127
         noise_aug_strength: 0.02
         decode_chunk_size: 2
       cogvideox_5b_i2v:
+        # HF THUDM/CogVideoX-5b-I2V: steps=50, guidance=6, frames=49.
         family: cogvideox_i2v
         model_id: THUDM/CogVideoX-5b-I2V
         dtype: bfloat16
@@ -215,9 +235,9 @@ video_generation:
         vae_tiling: true
         width: 720
         height: 480
-        num_frames: 49
-        num_inference_steps: 30
-        guidance_scale: 6.0
+        num_frames: 49 # HF card default
+        num_inference_steps: 50 # HF card / Diffusers CogVideoXImageToVideoPipeline default
+        guidance_scale: 6.0 # HF card default
         negative_prompt: >-
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
           sliding without grasp, object melting, camera shake
