@@ -87,6 +87,65 @@ def attach_run_log(run_dir, filename="run.log"):
     return log_path
 
 
+def run_episodes(
+    *,
+    num_episodes,
+    run_episode,
+    output_dir,
+    save_progress,
+    continue_on_error=True,
+    max_consecutive_failures=3,
+):
+    """Run episodes, persisting progress after each one.
+
+    A failing episode is recorded in `failures.json` (traceback under its
+    episode dir) and skipped, so one bad episode does not discard the rest.
+    Repeated consecutive failures usually mean a broken model/runtime (OOM,
+    missing weights), so the run stops early instead of burning GPU time.
+    """
+    import traceback
+
+    output_dir = Path(output_dir)
+    logger = logging.getLogger(__name__)
+    results, failures = [], []
+    consecutive = 0
+    for episode in range(int(num_episodes)):
+        try:
+            result = run_episode(episode)
+        except Exception as error:
+            if not continue_on_error:
+                raise
+            consecutive += 1
+            trace = traceback.format_exc()
+            episode_dir = output_dir / f"episode_{episode:04d}"
+            episode_dir.mkdir(parents=True, exist_ok=True)
+            (episode_dir / "error.txt").write_text(trace)
+            failures.append({"episode": episode, "error": f"{type(error).__name__}: {error}"})
+            logger.error("Episode %d/%d FAILED (%s); continuing", episode + 1, num_episodes, error)
+            logger.error("%s", trace)
+            _empty_cuda_cache()
+        else:
+            consecutive = 0
+            results.append(result)
+        save_progress(results)
+        with (output_dir / "failures.json").open("w") as handle:
+            json.dump(failures, handle, indent=2)
+        if consecutive >= int(max_consecutive_failures):
+            raise RuntimeError(
+                f"Aborting after {consecutive} consecutive episode failures; "
+                f"{len(results)} successful episodes saved in {output_dir}"
+            )
+    return results, failures
+
+
+def _empty_cuda_cache():
+    if torch.cuda.is_available():
+        try:
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
 def model_output_name(model_config):
     """Return a filesystem-safe name for a configured video model."""
     model_name = model_config.get("profile") or model_config.get("model_id")
@@ -222,6 +281,9 @@ def compare_episode(
     generation_start = perf_counter()
     generated = generator.generate(Image.fromarray(simulator_image), prompt, seed=episode_seed)
     generation_seconds = perf_counter() - generation_start
+    cache_hit = bool(getattr(generator, "last_cache_hit", False))
+    if getattr(generator, "last_generation_seconds", None) is not None:
+        generation_seconds = float(generator.last_generation_seconds)
     generated_native = [to_rgb_image(frame) for frame in generated]
 
     num_frames = min(len(reference), len(generated_native))
@@ -254,6 +316,8 @@ def compare_episode(
         "model_id": model_config["model_id"],
         "model_family": model_config["family"],
         "generation_seconds": generation_seconds,
+        "generation_cache_hit": cache_hit,
+        "generation_cache_path": getattr(generator, "last_cache_path", None),
         "conditioning_shape": list(simulator_image.shape),
         "conditioning_dtype": str(simulator_image.dtype),
         "generated_raw_frames": len(generated_native),

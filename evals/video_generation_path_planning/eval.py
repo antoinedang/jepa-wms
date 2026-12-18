@@ -15,12 +15,14 @@ from evals.simu_env_planning.planning.common.parser import parse_cfg
 from evals.simu_env_planning.planning.gc_agent import GC_Agent
 from evals.simu_env_planning.planning.plan_evaluator import PlanEvaluator
 from evals.utils import make_datasets
+from evals.video_generation.cache import maybe_wrap_with_cache
 from evals.video_generation.generator import create_generator, resolve_model_config
 from evals.video_generation_compare.comparison import (
     attach_run_log,
     compare_episode,
     create_unique_run_dir,
     model_output_name,
+    run_episodes,
     to_rgb_image,
 )
 from evals.video_generation_compare.eval import _initialize_lpips, _save_results
@@ -205,7 +207,11 @@ def main(args_eval, resume_preempt=False):
     )
     model_config = resolve_model_config(OmegaConf.to_container(generation_cfg.video_generation.model, resolve=True))
     prompt_config = OmegaConf.to_container(generation_cfg.video_generation.prompt, resolve=True)
-    generator = create_generator(model_config)
+    generator = maybe_wrap_with_cache(
+        create_generator(model_config),
+        model_config,
+        OmegaConf.to_container(generation_cfg.video_generation.get("cache", {}), resolve=True),
+    )
     metric_device = model_config.get("device", "cuda" if torch.cuda.is_available() else "cpu")
     lpips_metric = _initialize_lpips(generation_cfg.comparison.metrics.get("lpips", False), metric_device)
     vjepa2_metric = create_vjepa2_embedding_metric(
@@ -220,8 +226,8 @@ def main(args_eval, resume_preempt=False):
         if close is not None:
             close()
         raise
-    results = []
     path_results = []
+    current = {"episode": 0}
     rng = np.random.default_rng(int(generation_cfg.meta.get("seed", 0)))
 
     generated_goal_config = resolve_generated_goal_config(
@@ -247,7 +253,7 @@ def main(args_eval, resume_preempt=False):
             planning_cfg,
             agent,
             planning_env,
-            ep=len(results),
+            ep=current["episode"],
             episode_override={
                 "initial_state": initial_state,
                 "env_info": episode_info,
@@ -284,7 +290,7 @@ def main(args_eval, resume_preempt=False):
         trace = _step_trace(rollout["infos"])
         schedule_meta = rollout.get("generated_goal_schedule")
         path_result = {
-            "episode": len(results),
+            "episode": current["episode"],
             "trajectory_index": int(trajectory_index),
             **metrics,
         }
@@ -297,41 +303,64 @@ def main(args_eval, resume_preempt=False):
             "generated_goal_schedule": schedule_meta,
         }
 
+    num_episodes = int(generation_cfg.meta.eval_episodes)
+
+    def run_episode(episode):
+        current["episode"] = episode
+        episode_result = compare_episode(
+            cfg=generation_cfg,
+            episode=episode,
+            dataset=generation_dataset,
+            preprocessor=generation_preprocessor,
+            env=generation_env,
+            generator=generator,
+            model_config=model_config,
+            prompt_config=prompt_config,
+            rng=rng,
+            output_dir=output_dir,
+            lpips_metric=lpips_metric,
+            vjepa2_metric=vjepa2_metric,
+            metric_device=metric_device,
+            path_follow_callback=follow_path,
+            generated_goal_config=generated_goal_config,
+        )
+        log.info(
+            "Episode %d/%d trajectory=%d path_success=%s path_end_distance=%.4f cache_hit=%s",
+            episode + 1,
+            num_episodes,
+            episode_result["trajectory_index"],
+            bool(episode_result["path_following_success"]),
+            episode_result["path_following_end_distance"],
+            episode_result["generation_cache_hit"],
+        )
+        return episode_result
+
+    def save_progress(results):
+        _save_results(output_dir, results)
+        done = {result["episode"] for result in results}
+        _save_path_metrics(output_dir, [row for row in path_results if row["episode"] in done])
+
     try:
-        for episode in range(int(generation_cfg.meta.eval_episodes)):
-            episode_result = compare_episode(
-                cfg=generation_cfg,
-                episode=episode,
-                dataset=generation_dataset,
-                preprocessor=generation_preprocessor,
-                env=generation_env,
-                generator=generator,
-                model_config=model_config,
-                prompt_config=prompt_config,
-                rng=rng,
-                output_dir=output_dir,
-                lpips_metric=lpips_metric,
-                vjepa2_metric=vjepa2_metric,
-                metric_device=metric_device,
-                path_follow_callback=follow_path,
-                generated_goal_config=generated_goal_config,
-            )
-            results.append(episode_result)
-            log.info(
-                "Episode %d/%d trajectory=%d path_success=%s path_end_distance=%.4f",
-                episode + 1,
-                int(generation_cfg.meta.eval_episodes),
-                episode_result["trajectory_index"],
-                bool(episode_result["path_following_success"]),
-                episode_result["path_following_end_distance"],
-            )
+        results, failures = run_episodes(
+            num_episodes=num_episodes,
+            run_episode=run_episode,
+            output_dir=output_dir,
+            save_progress=save_progress,
+            continue_on_error=bool(generation_cfg.comparison.get("continue_on_error", True)),
+            max_consecutive_failures=int(generation_cfg.comparison.get("max_consecutive_failures", 3)),
+        )
     finally:
         for env in (generation_env, planning_env):
             close = getattr(env, "close", None)
             if close is not None:
                 close()
 
-    _save_results(output_dir, results)
-    _save_path_metrics(output_dir, path_results)
-    log.info("Saved video-generation path-planning comparison to %s", output_dir)
+    log.info(
+        "Saved video-generation path-planning comparison to %s (%d ok, %d failed)",
+        output_dir,
+        len(results),
+        len(failures),
+    )
+    if not results:
+        raise RuntimeError(f"All {num_episodes} episodes failed; see {output_dir}/failures.json")
     return results

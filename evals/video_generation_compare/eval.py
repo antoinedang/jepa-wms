@@ -11,12 +11,14 @@ from omegaconf import OmegaConf
 
 from evals.simu_env_planning.envs.init import make_env
 from evals.utils import make_datasets
+from evals.video_generation.cache import maybe_wrap_with_cache
 from evals.video_generation.generator import create_generator, resolve_model_config
 from evals.video_generation_compare.comparison import (
     attach_run_log,
     compare_episode,
     create_unique_run_dir,
     model_output_name,
+    run_episodes,
 )
 from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
 from src.utils.yaml_utils import expand_env_vars
@@ -108,7 +110,11 @@ def main(args_eval, resume_preempt=False):
     cfg.meta.seed = int(cfg.meta.get("seed", 0))
     model_config = resolve_model_config(OmegaConf.to_container(cfg.video_generation.model, resolve=True))
     prompt_config = OmegaConf.to_container(cfg.video_generation.prompt, resolve=True)
-    generator = create_generator(model_config)
+    generator = maybe_wrap_with_cache(
+        create_generator(model_config),
+        model_config,
+        OmegaConf.to_container(cfg.video_generation.get("cache", {}), resolve=True),
+    )
     metric_device = model_config.get("device", "cuda" if torch.cuda.is_available() else "cpu")
     lpips_metric = _initialize_lpips(cfg.comparison.metrics.get("lpips", False), metric_device)
     vjepa2_metric = create_vjepa2_embedding_metric(
@@ -116,39 +122,55 @@ def main(args_eval, resume_preempt=False):
     )
     env = make_env(cfg)
     rng = np.random.default_rng(cfg.meta.seed)
-    results = []
+    num_episodes = int(cfg.meta.eval_episodes)
+
+    def run_episode(episode):
+        episode_result = compare_episode(
+            cfg=cfg,
+            episode=episode,
+            dataset=dataset,
+            preprocessor=preprocessor,
+            env=env,
+            generator=generator,
+            model_config=model_config,
+            prompt_config=prompt_config,
+            rng=rng,
+            output_dir=output_dir,
+            lpips_metric=lpips_metric,
+            vjepa2_metric=vjepa2_metric,
+            metric_device=metric_device,
+        )
+        log.info(
+            "Episode %d/%d trajectory=%d PSNR=%.2f dB generation=%.1fs cache_hit=%s",
+            episode + 1,
+            num_episodes,
+            episode_result["trajectory_index"],
+            episode_result["mean_psnr_db"],
+            episode_result["generation_seconds"],
+            episode_result["generation_cache_hit"],
+        )
+        return episode_result
 
     try:
-        for episode in range(int(cfg.meta.eval_episodes)):
-            episode_result = compare_episode(
-                cfg=cfg,
-                episode=episode,
-                dataset=dataset,
-                preprocessor=preprocessor,
-                env=env,
-                generator=generator,
-                model_config=model_config,
-                prompt_config=prompt_config,
-                rng=rng,
-                output_dir=output_dir,
-                lpips_metric=lpips_metric,
-                vjepa2_metric=vjepa2_metric,
-                metric_device=metric_device,
-            )
-            results.append(episode_result)
-            log.info(
-                "Episode %d/%d trajectory=%d PSNR=%.2f dB generation=%.1fs",
-                episode + 1,
-                int(cfg.meta.eval_episodes),
-                episode_result["trajectory_index"],
-                episode_result["mean_psnr_db"],
-                episode_result["generation_seconds"],
-            )
+        results, failures = run_episodes(
+            num_episodes=num_episodes,
+            run_episode=run_episode,
+            output_dir=output_dir,
+            save_progress=lambda results: _save_results(output_dir, results),
+            continue_on_error=bool(cfg.comparison.get("continue_on_error", True)),
+            max_consecutive_failures=int(cfg.comparison.get("max_consecutive_failures", 3)),
+        )
     finally:
         close = getattr(env, "close", None)
         if close is not None:
             close()
 
-    _save_results(output_dir, results)
-    log.info("Saved video-generation comparison to %s", output_dir)
+    log.info(
+        "Saved video-generation comparison to %s (%d ok, %d failed)",
+        output_dir,
+        len(results),
+        len(failures),
+    )
+    if not results:
+        raise RuntimeError(f"All {num_episodes} episodes failed; see {output_dir}/failures.json")
     return results

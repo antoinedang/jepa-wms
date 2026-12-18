@@ -55,6 +55,11 @@ model_kwargs:
       - [0.229, 0.224, 0.225]
 
 video_generation:
+  cache:
+    # Reuse generated videos across runs. Keyed by output-relevant model settings, rendered prompt,
+    # seed, and exact conditioning-image bytes, so any change to those regenerates.
+    enabled: true
+    dir: ${JEPAWM_LOGS}/video_cache
   model:
     backend: diffusers # Backend adapter; model weights load lazily on first generation request.
     profile: wan22_ti2v_5b # Default key under profiles; CLI can override with --video-model-profile.
@@ -298,6 +303,8 @@ video_generation:
 comparison:
   filter_first_episodes: 100 # Cap demonstrations loaded for this run; also set in custom dataset options above.
   sample_attempts: 100 # Attempts to find a demonstration containing the requested subtask.
+  continue_on_error: true # Record a failing episode in failures.json and move on instead of aborting the run.
+  max_consecutive_failures: 3 # Abort after this many failures in a row (likely OOM / broken model, not a bad episode).
   output_size: [224, 224] # Width/height for aligned videos and frame metrics.
   fps: 16 # Playback rate written to output MP4s; does not change model sampling.
   metrics:
