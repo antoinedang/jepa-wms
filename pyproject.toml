@@ -86,7 +86,7 @@ video-generation = [
     "transformers",
     "accelerate",
     "safetensors",
-    "protobuf==6.33.5",
+    "protobuf>=7,<8",  # transformers 5 ships protobuf-7 gencode for SentencePiece tokenizer conversion
     "sentencepiece",
     "tiktoken",
     "ftfy",  # required by Wan Diffusers prompt cleaning
