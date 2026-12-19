@@ -44,7 +44,10 @@ _NON_OUTPUT_KEYS = {
 
 
 def _output_config(model_config):
-    return {key: value for key, value in sorted(model_config.items()) if key not in _NON_OUTPUT_KEYS}
+    # backend defaults to diffusers in create_generator; normalize so an explicit or implicit
+    # default hashes the same (existing cache entries were keyed with it explicit).
+    config = {"backend": "diffusers", **model_config}
+    return {key: value for key, value in sorted(config.items()) if key not in _NON_OUTPUT_KEYS}
 
 
 def video_cache_key(model_config, prompt, seed, image):

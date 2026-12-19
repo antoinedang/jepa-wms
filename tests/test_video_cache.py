@@ -66,6 +66,40 @@ def test_cache_key_ignores_runtime_only_settings():
     assert key_a == key_b
 
 
+def test_cache_key_treats_missing_backend_as_diffusers():
+    key_a, _ = video_cache_key({**MODEL, "backend": "diffusers"}, "p", 0, _image())
+    key_b, _ = video_cache_key(MODEL, "p", 0, _image())
+    key_c, _ = video_cache_key({**MODEL, "backend": "api"}, "p", 0, _image())
+    assert key_a == key_b != key_c
+
+
+def test_resolved_profiles_keep_existing_cache_keys():
+    from omegaconf import OmegaConf
+
+    from evals.video_generation.generator import resolve_model_config
+    from src.utils.yaml_utils import load_omegaconf_with_base
+
+    model = OmegaConf.to_container(
+        load_omegaconf_with_base("configs/video_generation/robocasa_pnp.yaml").video_generation.model
+    )
+    model["profile"] = "cogvideox_5b_i2v"
+    _, payload = video_cache_key(resolve_model_config(model), "p", 0, _image())
+    # Same model payload that keyed the cogvideox_5b_i2v entries written on 2026-12-18.
+    assert payload["model"] == {
+        "backend": "diffusers",
+        "dtype": "bfloat16",
+        "family": "cogvideox_i2v",
+        "guidance_scale": 6.0,
+        "height": 480,
+        "model_id": "THUDM/CogVideoX-5b-I2V",
+        "negative_prompt": "blurry, flickering, morphing objects, discontinuous motion, teleporting, "
+        "sliding without grasp, object melting, camera shake",
+        "num_frames": 49,
+        "num_inference_steps": 50,
+        "width": 720,
+    }
+
+
 def test_corrupt_cache_entry_is_regenerated(tmp_path):
     inner = _CountingGenerator()
     cached = CachedVideoGenerator(inner, MODEL, tmp_path)

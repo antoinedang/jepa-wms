@@ -52,6 +52,8 @@ _SUPPORTED_FAMILIES = {
     "cogvideox_i2v",
     "cosmos_v2w",
     "hunyuan_i2v",
+    "hunyuan15_i2v",
+    "skyreels_i2v",
 }
 
 
@@ -143,8 +145,25 @@ class DiffusersImageToVideoGenerator:
             )
             if self.config.get("vae_tiling", True) and hasattr(self.pipeline, "vae"):
                 self.pipeline.vae.enable_tiling()
+        elif self.family in {"hunyuan15_i2v", "skyreels_i2v"}:
+            class_name = {
+                "hunyuan15_i2v": "HunyuanVideo15ImageToVideoPipeline",
+                "skyreels_i2v": "SkyReelsV2ImageToVideoPipeline",
+            }[self.family]
+            pipeline_class = getattr(diffusers, class_name, None)
+            if pipeline_class is None:
+                raise ImportError(f"This Diffusers version does not provide {class_name}")
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
+            if self.config.get("vae_tiling", False) and hasattr(self.pipeline.vae, "enable_tiling"):
+                self.pipeline.vae.enable_tiling()
         else:
             raise ValueError(f"Unsupported Diffusers video model family: {self.family}")
+
+        if self.config.get("flow_shift") is not None:
+            # SkyReels/Wan cards swap in UniPC with a task-specific shift (e.g. 5.0 for I2V).
+            self.pipeline.scheduler = diffusers.UniPCMultistepScheduler.from_config(
+                self.pipeline.scheduler.config, flow_shift=float(self.config["flow_shift"])
+            )
 
         if self.config.get("cpu_offload", False):
             offload_mode = self.config.get("cpu_offload_mode", "model")
@@ -193,7 +212,19 @@ class DiffusersImageToVideoGenerator:
                 decode_chunk_size=int(self.config.get("decode_chunk_size", 2)),
                 generator=generator,
             )
-        elif self.family in {"wan_i2v", "cogvideox_i2v", "cosmos_v2w", "hunyuan_i2v"}:
+        elif self.family == "hunyuan15_i2v":
+            # Resolution comes from the image (resized to the transformer's target bucket) and
+            # guidance from the pipeline's guider config, so neither is a call argument.
+            hunyuan_kwargs = {
+                "prompt": prompt,
+                "num_frames": num_frames,
+                "num_inference_steps": num_inference_steps,
+                "generator": generator,
+            }
+            if negative_prompt:
+                hunyuan_kwargs["negative_prompt"] = negative_prompt
+            output = self.pipeline(image=image, **hunyuan_kwargs)
+        elif self.family in {"wan_i2v", "cogvideox_i2v", "cosmos_v2w", "hunyuan_i2v", "skyreels_i2v"}:
             # Hunyuan community 33ch variant may want true_cfg_scale; pass through if set.
             if self.config.get("true_cfg_scale") is not None:
                 call_kwargs["true_cfg_scale"] = float(self.config["true_cfg_scale"])
