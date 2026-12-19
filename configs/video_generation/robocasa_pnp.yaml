@@ -61,7 +61,7 @@ video_generation:
     enabled: true
     dir: ${JEPAWM_LOGS}/video_cache
   model:
-    backend: diffusers # Backend adapter; model weights load lazily on first generation request.
+    # backend is per profile (default diffusers); a top-level value here would override API profiles.
     profile: wan22_ti2v_5b # Default key under profiles; CLI can override with --video-model-profile.
     # Merge order (resolve_model_config): selected profile, then any top-level keys here win.
     # Prompt ablations may therefore override negative_prompt / guidance_scale /
@@ -120,15 +120,17 @@ video_generation:
           色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
           blurry, flickering, morphing objects, discontinuous motion, teleporting
       wan22_i2v_a14b:
+        # HF Wan-AI/Wan2.2-I2V-A14B-Diffusers card: steps=40, guidance=3.5, 81 frames at
+        # max_area 480x832, Chinese negative below. Weights are fp32 on the Hub (~117 GB).
         family: wan_i2v
         model_id: Wan-AI/Wan2.2-I2V-A14B-Diffusers
         dtype: bfloat16
         cpu_offload: true
-        width: 480
+        width: 480 # budget: same square view as the other profiles
         height: 480
-        num_frames: 49
-        num_inference_steps: 50 # align with Wan Diffusers default
-        guidance_scale: 5.0
+        num_frames: 49 # budget vs card 81
+        num_inference_steps: 40 # HF card
+        guidance_scale: 3.5 # HF card
         negative_prompt: >-
           色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
@@ -152,22 +154,57 @@ video_generation:
           background, three legs, many people in the background, walking backwards, teleporting
           objects, morphing objects, sliding without grasp, object melting
       cosmos_predict2_14b_480p:
+        # HF nvidia/Cosmos-Predict2-14B-Video2World card uses Cosmos2VideoToWorldPipeline defaults:
+        # steps=35, guidance=7.0, 93 frames @16fps, 704x1280; card negative + robot terms below.
+        # 93 frames kept: Cosmos is trained on a fixed clip length, unlike the other families.
         family: cosmos_v2w
         model_id: nvidia/Cosmos-Predict2-14B-Video2World
         dtype: bfloat16
         cpu_offload: true
-        width: 480
+        width: 480 # budget vs card 1280x704
         height: 480
-        num_frames: 33
-        num_inference_steps: 30
-        guidance_scale: 7.0
+        num_frames: 93 # pipeline/card default
+        num_inference_steps: 35 # pipeline/card default
+        guidance_scale: 7.0 # pipeline/card default
         negative_prompt: >-
-          The video captures a game playing, overexposed, static, blurred details, subtitles,
-          style, works, paintings, images, static, overall gray, worst quality, low quality,
-          JPEG compression residue, ugly, mutilated, redundant fingers, poorly painted hands,
-          poorly painted faces, deformed, disfigured, deformed limbs, fused fingers, cluttered
-          background, three legs, many people in the background, walking backwards, teleporting
-          objects, morphing objects, sliding without grasp, object melting
+          The video captures a series of frames showing ugly scenes, static with no motion, motion
+          blur, over-saturation, shaky footage, low resolution, grainy texture, pixelated images,
+          poorly lit areas, underexposed and overexposed scenes, poor color balance, washed out
+          colors, choppy sequences, jerky movements, low frame rate, artifacting, color banding,
+          unnatural transitions, outdated special effects, fake elements, unconvincing visuals,
+          poorly edited content, jump cuts, visual noise, and flickering. Overall, the video is of
+          poor quality. Teleporting objects, morphing objects, sliding without grasp, object melting.
+      skyreels_v2_i2v_14b_540p:
+        # HF Skywork/SkyReels-V2-I2V-14B-540P-Diffusers card: UniPC flow_shift=5.0 for I2V,
+        # steps=50, guidance=5.0, 97 frames at 544x960. Wan2.1-based, so the Wan negative applies.
+        family: skyreels_i2v
+        model_id: Skywork/SkyReels-V2-I2V-14B-540P-Diffusers
+        dtype: bfloat16
+        cpu_offload: true
+        flow_shift: 5.0 # HF card (I2V)
+        width: 544 # budget: square 540P-class view vs card 544x960
+        height: 544
+        num_frames: 49 # budget vs card 97
+        num_inference_steps: 50 # HF card
+        guidance_scale: 5.0 # HF card
+        negative_prompt: >-
+          色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走,
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
+      hunyuan15_i2v_480p:
+        # HF hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v card: steps=50, 121 frames
+        # @24fps. Resolution is set by the pipeline (image resized to its 480p target bucket) and
+        # guidance by the repo's guider config, so width/height/guidance_scale are not used.
+        family: hunyuan15_i2v
+        model_id: hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v
+        dtype: bfloat16
+        cpu_offload: true
+        vae_tiling: true
+        num_frames: 49 # budget vs card 121 (4n+1)
+        num_inference_steps: 50 # HF card
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
       hunyuan_i2v_720p:
         # HunyuanVideo I2V (community Diffusers). Prefer 48GB+; offload enabled.
         family: hunyuan_i2v
@@ -241,6 +278,23 @@ video_generation:
         num_frames: 49 # HF card default
         num_inference_steps: 50 # HF card / Diffusers CogVideoXImageToVideoPipeline default
         guidance_scale: 6.0 # HF card default
+        negative_prompt: >-
+          blurry, flickering, morphing objects, discontinuous motion, teleporting,
+          sliding without grasp, object melting, camera shake
+      cogvideox15_5b_i2v:
+        # HF zai-org/CogVideoX1.5-5B-I2V card: steps=50, guidance=6, 81 frames @8fps; resolution
+        # must have min side 768, max side <=1360, multiples of 16. Frames must be 16n+1.
+        family: cogvideox_i2v
+        model_id: zai-org/CogVideoX1.5-5B-I2V
+        dtype: bfloat16
+        cpu_offload: true # model-level offload; 48 GB cards do not need sequential
+        vae_slicing: true
+        vae_tiling: true
+        width: 768 # card minimum side, square view
+        height: 768
+        num_frames: 49 # budget vs card 81 (16n+1)
+        num_inference_steps: 50 # HF card
+        guidance_scale: 6.0 # HF card
         negative_prompt: >-
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
           sliding without grasp, object melting, camera shake
