@@ -5,6 +5,7 @@
 
 import logging
 import os
+import re
 import sys
 import time
 
@@ -27,6 +28,19 @@ os.environ["PYOPENGL_PLATFORM"] = "egl"
 
 RCASA_CONTROLLER_INPUT_LIMS = np.array([1.0, -1])
 RCASA_CONTROLLER_OUTPUT_LIMS = np.array([0.05, 0.05, 0.05, 0.5, 0.5, 0.5, 1.0])
+# RoboCasa v0.1 demos number all ten kitchen layouts; the fork's LayoutType drops the small ones and renumbers.
+V01_LAYOUT_NAMES = [
+    "one_wall_small",
+    "one_wall_large",
+    "L_shaped_small",
+    "L_shaped_large",
+    "galley",
+    "U_shaped_small",
+    "U_shaped_large",
+    "G_shaped_small",
+    "G_shaped_large",
+    "wraparound",
+]
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -44,6 +58,7 @@ class RoboCasaWrapper(gym.Wrapper):
         self.rescale_act_droid_to_rcasa = cfg.task_specification.env.get("rescale_act_droid_to_rcasa", False)
         logger.info(f"RoboCasaWrapper: {self.rescale_act_droid_to_rcasa=}")
         self.custom_task = cfg.task_specification.env.get("custom_task", False)
+        self.layout_id_scheme = cfg.task_specification.env.get("layout_id_scheme", None)
         self.subtask = cfg.task_specification.env.get("subtask", None)
         self.goal_obj_pos = None
         self.env_name = env_name
@@ -205,18 +220,7 @@ class RoboCasaWrapper(gym.Wrapper):
         Making a deepcopy is essential to avoid race conditions or corrupted images
         when the underlying simulator updates the visual buffer asynchronously
         """
-        if self.custom_camera_name in self.env.sim.model._camera_name2id.keys():
-            camera_to_use = self.custom_camera_name
-        else:
-            camera_to_use = self.camera_name
-        logger.info(f"Using camera: {camera_to_use}")
-        result = self.env.sim.render(
-            height=self.camera_height, width=self.camera_width, camera_name=camera_to_use
-        ).copy()
-        if camera_to_use != "robot0_rightview":
-            result = result[::-1]  # flip vertically
-        else:
-            result = result[:, ::-1]  # flip horizontally
+        result = self.render_camera(self.camera_height, self.camera_width)
         if self.live_view:
             import cv2
 
@@ -228,6 +232,36 @@ class RoboCasaWrapper(gym.Wrapper):
                 logger.info("First OpenCV camera frame displayed")
             self._live_view_initialized = True
         return result
+
+    def render_camera(self, height, width):
+        """Render the eval camera at an arbitrary resolution (H W 3 uint8)."""
+        if self.custom_camera_name in self.env.sim.model._camera_name2id.keys():
+            camera_to_use = self.custom_camera_name
+        else:
+            camera_to_use = self.camera_name
+        result = self.env.sim.render(height=int(height), width=int(width), camera_name=camera_to_use).copy()
+        if camera_to_use != "robot0_rightview":
+            return result[::-1]  # flip vertically
+        return result[:, ::-1]  # flip horizontally
+
+    def replay_frames(self, states, height, width, num_frames=None):
+        """Render recorded simulator states, then restore the current state.
+
+        Requires the episode scene to be loaded first (see prepare()).
+        """
+        states = np.asarray(states)
+        indexes = np.arange(len(states))
+        if num_frames is not None and len(states) > num_frames:
+            indexes = np.linspace(0, len(states) - 1, num=int(num_frames)).round().astype(int)
+        current = self.env.sim.get_state().flatten()
+        frames = []
+        for index in indexes:
+            self.env.sim.set_state_from_flattened(states[index])
+            self.env.sim.forward()
+            frames.append(self.render_camera(height, width))
+        self.env.sim.set_state_from_flattened(current)
+        self.env.sim.forward()
+        return frames
 
     def seed(self, seed=None):
         """Set the random seed for the environment."""
@@ -282,6 +316,8 @@ class RoboCasaWrapper(gym.Wrapper):
         if model_xml is not None:
             if ep_meta is not None:
                 ep_meta["object_cfgs"] = update_mjcf_paths(ep_meta["object_cfgs"])
+                if self.layout_id_scheme == "v0.1":
+                    ep_meta["layout_id"] = V01_LAYOUT_NAMES[int(ep_meta["layout_id"])]
                 if hasattr(self.env, "set_attrs_from_ep_meta"):
                     self.env.set_attrs_from_ep_meta(ep_meta)
                 elif hasattr(self.env, "set_ep_meta"):
@@ -347,6 +383,7 @@ def make_env(cfg):
     env = create_env(
         env_name=env_name,  # e.g. "PnPSinkToCounter",
         robots=cfg.task_specification.env.get("robots", "PandaOmron"),
+        gripper_types=cfg.task_specification.env.get("gripper_types", "default"),
         camera_names=[camera_name],
         camera_widths=cfg.task_specification.img_size,
         camera_heights=cfg.task_specification.img_size,
@@ -384,5 +421,9 @@ def _prepare_xml(env, model_xml):
         from robosuite.utils.mjcf_utils import postprocess_model_xml
 
         return postprocess_model_xml(model_xml)
-    else:
-        return env.edit_model_xml(model_xml)
+    if re.search(r'name="gripper\d+_(?!right_|left_)', model_xml):
+        # Recorded with robosuite 1.4 (e.g. RoboCasa v0.1 human demos); not idempotent, so only run on 1.4 XML.
+        from robocasa.utils.postprocess_xml_utils import convert_xml
+
+        model_xml = convert_xml(model_xml)
+    return env.edit_model_xml(model_xml)

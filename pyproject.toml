@@ -91,6 +91,7 @@ video-generation = [
     "tiktoken",
     "ftfy",  # required by Wan Diffusers prompt cleaning
     "torchmetrics",  # required by DINOv3 hubconf (eval.utils import chain)
+    "cosmos-guardrail>=0.3.2",  # NVIDIA's required safety checker for Diffusers Cosmos pipelines
 ]
 
 [tool.uv.sources]
