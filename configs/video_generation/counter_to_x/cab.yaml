@@ -1,0 +1,8 @@
+# RoboCasa PnPCounterToCab video comparison; everything else comes from the shared counter-to-X base.
+base_config: ../robocasa_counter_to_x.yaml
+task_specification:
+  task: robocasa-PnPCounterToCab
+model_kwargs:
+  data:
+    custom:
+      filter_tasks: [PnPCounterToCab]

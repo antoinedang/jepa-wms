@@ -7,9 +7,11 @@ def build_task_prompt(config, task, subtask):
     task_name = task.split("-", 1)[-1].replace("_", " ").replace("-", " ")
     task_descriptions = config.get("task_descriptions", {})
     subtask_descriptions = config.get("subtask_descriptions", {})
+    extra_fields = {key: value for key, value in config.items() if isinstance(value, str)}
     values = defaultdict(
         str,
         {
+            **extra_fields,
             "task": task,
             "task_name": task_name,
             "task_description": "",

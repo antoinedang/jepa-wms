@@ -123,6 +123,7 @@ def main(args_eval, resume_preempt=False):
     env = make_env(cfg)
     rng = np.random.default_rng(cfg.meta.seed)
     num_episodes = int(cfg.meta.eval_episodes)
+    used_trajectories = set() if cfg.comparison.get("unique_trajectories", False) else None
 
     def run_episode(episode):
         episode_result = compare_episode(
@@ -139,12 +140,14 @@ def main(args_eval, resume_preempt=False):
             lpips_metric=lpips_metric,
             vjepa2_metric=vjepa2_metric,
             metric_device=metric_device,
+            used_trajectories=used_trajectories,
         )
         log.info(
-            "Episode %d/%d trajectory=%d PSNR=%.2f dB generation=%.1fs cache_hit=%s",
+            "Episode %d/%d trajectory=%d object=%s PSNR=%.2f dB generation=%.1fs cache_hit=%s",
             episode + 1,
             num_episodes,
             episode_result["trajectory_index"],
+            episode_result["object_category"],
             episode_result["mean_psnr_db"],
             episode_result["generation_seconds"],
             episode_result["generation_cache_hit"],

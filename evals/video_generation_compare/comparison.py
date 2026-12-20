@@ -204,10 +204,16 @@ def select_generated_goal_frame(generated_frames, look_ahead=-1):
     return frame
 
 
-def _sample_robocasa_trajectory(dataset, rng, subtask, max_attempts):
+def _sample_robocasa_trajectory(dataset, rng, subtask, max_attempts, used=None):
     failures = []
     for _ in range(max_attempts):
         trajectory_index = int(rng.integers(len(dataset)))
+        if used is not None:
+            if len(used) >= len(dataset):
+                raise RuntimeError(f"All {len(dataset)} demonstrations were already used in this run")
+            if trajectory_index in used:
+                continue
+            used.add(trajectory_index)
         try:
             observations, _, states, _, episode_info = dataset.__getitem__(trajectory_index, subtask=subtask)
         except (ValueError, KeyError, IndexError) as error:
@@ -222,15 +228,44 @@ def _sample_robocasa_trajectory(dataset, rng, subtask, max_attempts):
     raise RuntimeError(f"Could not sample subtask '{subtask}' after {max_attempts} attempts: {details}")
 
 
-def _object_description_from_episode(episode_info, fallback):
+def episode_scene_fields(episode_info, prompt_config):
+    """Prompt fields describing the objects actually rendered in this episode.
+
+    Names come from the loaded meshes, never from `ep_meta` labels (see scene_description).
+    Raises instead of falling back to a generic name so a mislabeled scene cannot slip through.
+    """
+    from evals.video_generation.scene_description import describe_episode_objects
+
     ep_meta = episode_info.get("ep_meta", {}) if isinstance(episode_info, dict) else {}
-    for object_config in ep_meta.get("object_cfgs", []):
-        if object_config.get("name") != "obj":
-            continue
-        category = object_config.get("info", {}).get("cat")
-        if category:
-            return str(category).replace("_", " ")
-    return fallback
+    objects = describe_episode_objects(ep_meta)
+    target = objects.get("obj")
+    if target is None:
+        raise ValueError("Episode metadata has no target object 'obj'; cannot name it in the prompt")
+    aliases = prompt_config.get("object_aliases", {}) or {}
+    distractors = [aliases.get(o.category, o.phrase) for name, o in objects.items() if name != "obj"]
+    if not target.label_matches_mesh:
+        logging.getLogger(__name__).warning(
+            "Dataset labels the target object %r but the scene loads a %r mesh (%s); using the mesh name",
+            target.label,
+            target.category,
+            target.mjcf_path,
+        )
+    return {
+        "object_description": aliases.get(target.category, target.phrase),
+        "object_category": target.category,
+        "object_label_in_dataset": target.label,
+        "distractor_description": ", ".join(distractors) if distractors else "no other objects",
+        "distractor_categories": [o.category for name, o in objects.items() if name != "obj"],
+    }
+
+
+def _robocasa_wrapper(env):
+    current = env
+    while current is not None and not hasattr(type(current), "replay_frames"):
+        current = getattr(current, "env", None)
+    if current is None:
+        raise TypeError("Replay rendering needs the RoboCasa environment wrapper")
+    return current
 
 
 def compare_episode(
@@ -250,12 +285,16 @@ def compare_episode(
     metric_device="cpu",
     path_follow_callback=None,
     generated_goal_config=None,
+    used_trajectories=None,
 ):
+    env_subtask = cfg.task_specification.env.get("subtask")
+    sample_slice = bool(cfg.task_specification.env.get("sample_subtask_slice", True))
     trajectory_index, observations, states, episode_info = _sample_robocasa_trajectory(
         dataset,
         rng,
-        cfg.task_specification.env.subtask,
+        env_subtask if sample_slice else None,
         int(cfg.comparison.get("sample_attempts", 100)),
+        used=used_trajectories,
     )
     episode_seed = int(cfg.meta.seed + episode)
     initial_state = states[0]
@@ -266,20 +305,35 @@ def compare_episode(
         raise ValueError("Simulator prepare() must return a uint8 [T,C,H,W] pixel observation")
     simulator_image = to_rgb_image(sim_obs[-1])
 
-    reference = _reference_frames(observations, preprocessor)
+    # Optional higher-resolution render of the same camera for the video model; the planner,
+    # metrics and aligned videos stay at the simulator's img_size.
+    conditioning_size = cfg.comparison.get("conditioning_size")
+    conditioning_image = simulator_image
+    if conditioning_size:
+        conditioning_image = _robocasa_wrapper(env).render_camera(int(conditioning_size), int(conditioning_size))
+
+    reference_source = str(cfg.comparison.get("reference_source", "dataset"))
+    if reference_source == "replay":
+        state_array = states.detach().cpu().numpy() if isinstance(states, torch.Tensor) else np.asarray(states)
+        height, width = simulator_image.shape[:2]
+        reference = _robocasa_wrapper(env).replay_frames(
+            state_array, height, width, num_frames=cfg.comparison.get("reference_frames", 64)
+        )
+    elif reference_source == "dataset":
+        reference = _reference_frames(observations, preprocessor)
+    else:
+        raise ValueError(f"Unknown comparison.reference_source: {reference_source}")
     reference[0] = simulator_image
+
     prompt_config = dict(prompt_config)
-    prompt_config["object_description"] = _object_description_from_episode(
-        episode_info,
-        prompt_config.get("object_description", "the visible graspable object"),
-    )
-    prompt = build_task_prompt(
-        prompt_config,
-        cfg.task_specification.task,
-        cfg.task_specification.env.subtask,
-    )
+    scene_fields = episode_scene_fields(episode_info, prompt_config)
+    prompt_config.update({k: v for k, v in scene_fields.items() if isinstance(v, str)})
+    prompt_subtask = env_subtask or prompt_config.get("subtask", "reach-pick-place")
+    prompt = build_task_prompt(prompt_config, cfg.task_specification.task, prompt_subtask)
+    if scene_fields["object_description"] not in prompt:
+        raise ValueError(f"Prompt does not name the target object {scene_fields['object_description']!r}: {prompt}")
     generation_start = perf_counter()
-    generated = generator.generate(Image.fromarray(simulator_image), prompt, seed=episode_seed)
+    generated = generator.generate(Image.fromarray(conditioning_image), prompt, seed=episode_seed)
     generation_seconds = perf_counter() - generation_start
     cache_hit = bool(getattr(generator, "last_cache_hit", False))
     if getattr(generator, "last_generation_seconds", None) is not None:
@@ -296,7 +350,7 @@ def compare_episode(
     episode_dir = Path(output_dir) / f"episode_{episode:04d}"
     episode_dir.mkdir(parents=True, exist_ok=True)
     fps = int(cfg.comparison.fps)
-    Image.fromarray(simulator_image).save(episode_dir / "conditioning.png")
+    Image.fromarray(conditioning_image).save(episode_dir / "conditioning.png")
     _save_video(generated_native, episode_dir / "generated_raw.mp4", fps)
     _save_video(aligned_reference, episode_dir / "expert.mp4", fps)
     _save_video(aligned_generated, episode_dir / "generated.mp4", fps)
@@ -312,14 +366,18 @@ def compare_episode(
         "trajectory_index": trajectory_index,
         "seed": episode_seed,
         "prompt": prompt,
+        "object_category": scene_fields["object_category"],
+        "object_label_in_dataset": scene_fields["object_label_in_dataset"],
+        "distractor_categories": scene_fields["distractor_categories"],
+        "dataset_instruction": (episode_info.get("ep_meta") or {}).get("lang"),
         "prompt_conditioned": model_config["family"] != "svd_i2v",
         "model_id": model_config["model_id"],
         "model_family": model_config["family"],
         "generation_seconds": generation_seconds,
         "generation_cache_hit": cache_hit,
         "generation_cache_path": getattr(generator, "last_cache_path", None),
-        "conditioning_shape": list(simulator_image.shape),
-        "conditioning_dtype": str(simulator_image.dtype),
+        "conditioning_shape": list(conditioning_image.shape),
+        "conditioning_dtype": str(conditioning_image.dtype),
         "generated_raw_frames": len(generated_native),
         "generated_raw_frame_shape": list(generated_native[0].shape),
         "generated_raw_dtype": str(generated_native[0].dtype),

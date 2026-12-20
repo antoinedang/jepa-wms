@@ -29,6 +29,7 @@ _NON_OUTPUT_KEYS = {
     "cpu_offload",
     "cpu_offload_mode",
     "low_cpu_mem_usage",
+    "allow_patterns",
     "decode_chunk_size",
     "vae_slicing",
     "vae_tiling",
