@@ -1,0 +1,198 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Video ratings</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #16181c; color: #e6e6e6; }
+  header { position: sticky; top: 0; z-index: 2; background: #1f2228; padding: 8px 14px; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid #333; }
+  button, select { background: #2c3038; color: #e6e6e6; border: 1px solid #444; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  button.on { background: #3d6bd8; border-color: #3d6bd8; }
+  button.yes.on { background: #2e8b57; border-color: #2e8b57; }
+  button.no.on { background: #b03a3a; border-color: #b03a3a; }
+  main { padding: 14px; }
+  .expert { display: flex; gap: 14px; align-items: flex-start; margin-bottom: 14px; }
+  .expert .text { max-width: 560px; font-size: 14px; line-height: 1.4; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .card { background: #1f2228; border: 2px solid #333; border-radius: 6px; padding: 8px; }
+  .card.selected { border-color: #3d6bd8; }
+  .card.rated { box-shadow: inset 0 0 0 1px #2e8b57; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; display: flex; justify-content: space-between; }
+  video, img { width: 100%; background: #000; border-radius: 4px; }
+  .expert video, .expert img { width: 300px; }
+  .row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; align-items: center; font-size: 13px; }
+  .flag { font-size: 12px; padding: 2px 6px; }
+  textarea { width: 100%; box-sizing: border-box; background: #16181c; color: #e6e6e6; border: 1px solid #444; margin-top: 6px; height: 32px; }
+  details { font-size: 12px; color: #aaa; margin-top: 4px; }
+  table { border-collapse: collapse; font-size: 14px; }
+  td, th { border-bottom: 1px solid #333; padding: 4px 10px; text-align: left; }
+  .muted { color: #999; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <button id="prev">&larr; prev</button>
+  <strong id="title"></strong>
+  <button id="next">next &rarr;</button>
+  <button id="nextUnrated">next unrated</button>
+  <span id="progress" class="muted"></span>
+  <button id="reveal">reveal models</button>
+  <button id="raw">raw videos</button>
+  <label class="muted">speed <select id="speed"><option>0.5</option><option selected>1</option><option>2</option></select></label>
+  <button id="sync">restart all (space)</button>
+  <button id="summaryBtn">results</button>
+  <span class="muted">keys: click a card or a/b/c… to select, 1-5 score, y/n task done, &larr;/&rarr; demo</span>
+</header>
+<main id="main"></main>
+<script>
+let groups = [], ratings = {}, flags = [], index = 0, selected = 0;
+let reveal = false, raw = false, showSummary = false;
+const $ = (id) => document.getElementById(id);
+const file = (p) => "/file?path=" + encodeURIComponent(p);
+
+async function load() {
+  const data = await (await fetch("/api/groups")).json();
+  groups = data.groups; ratings = data.ratings; flags = data.flags;
+  const saved = parseInt(localStorage.getItem("rate_index") || "0");
+  index = Math.min(saved, groups.length - 1);
+  render();
+}
+
+function isRated(item) { const r = ratings[item.id]; return r && r.score != null; }
+
+function progress() {
+  const items = groups.flatMap((g) => g.items);
+  $("progress").textContent = `${items.filter(isRated).length}/${items.length} videos rated`;
+}
+
+function save(item) {
+  fetch("/api/rate", { method: "POST", body: JSON.stringify({ id: item.id, rating: ratings[item.id] }) });
+  progress();
+}
+
+function rating(item) {
+  return (ratings[item.id] ||= { score: null, task_done: null, flags: [], note: "", model: item.model, run: item.run });
+}
+
+function render() {
+  if (showSummary) return renderSummary();
+  localStorage.setItem("rate_index", index);
+  const g = groups[index];
+  if (!g) { $("main").textContent = "No videos found."; return; }
+  $("title").textContent = `${index + 1}/${groups.length}  ${g.task.replace("robocasa-", "")}  demo ${g.trajectory}`;
+  $("reveal").classList.toggle("on", reveal);
+  $("raw").classList.toggle("on", raw);
+  const speed = parseFloat($("speed").value);
+  const cards = g.items.map((item, i) => {
+    const r = ratings[item.id] || {};
+    const scoreBtns = [1, 2, 3, 4, 5].map((s) =>
+      `<button data-i="${i}" data-score="${s}" class="${r.score === s ? "on" : ""}">${s}</button>`).join("");
+    const flagBtns = flags.map((f) =>
+      `<button data-i="${i}" data-flag="${f}" class="flag ${(r.flags || []).includes(f) ? "on" : ""}">${f}</button>`).join("");
+    return `<div class="card ${i === selected ? "selected" : ""} ${isRated(item) ? "rated" : ""}" data-card="${i}">
+      <h3><span>Video ${item.label}</span><span class="muted">${reveal ? item.model : ""}</span></h3>
+      <video src="${file(raw ? item.raw : item.aligned)}" autoplay loop muted playsinline></video>
+      <div class="row">score ${scoreBtns}</div>
+      <div class="row">task done
+        <button data-i="${i}" data-done="1" class="yes ${r.task_done === true ? "on" : ""}">yes</button>
+        <button data-i="${i}" data-done="0" class="no ${r.task_done === false ? "on" : ""}">no</button></div>
+      <div class="row">${flagBtns}</div>
+      <textarea data-i="${i}" placeholder="note">${r.note || ""}</textarea>
+      <details><summary>prompt</summary>${item.prompt}</details>
+    </div>`;
+  }).join("");
+  $("main").innerHTML = `
+    <div class="expert">
+      <div><div class="muted">expert (replayed demo)</div><video src="${file(g.expert)}" autoplay loop muted playsinline></video></div>
+      <div><div class="muted">conditioning frame</div><img src="${file(g.conditioning)}"></div>
+      <div class="text"><b>${g.instruction || ""}</b><br><span class="muted">target object (from mesh): ${g.object || "?"}</span><br><br>
+        <span class="muted">Score: 5 = usable goal video (does the task, physically plausible), 3 = partly right,
+        1 = useless. "Task done" = the object ends where the instruction says.</span></div>
+    </div>
+    <div class="grid">${cards}</div>`;
+  document.querySelectorAll("video").forEach((v) => (v.playbackRate = speed));
+  progress();
+}
+
+async function renderSummary() {
+  const rows = await (await fetch("/api/summary")).json();
+  const fmt = (x, d = 2) => (x == null ? "–" : x.toFixed(d));
+  $("title").textContent = "Results (unblinded)";
+  $("main").innerHTML = `<table><tr><th>task</th><th>model</th><th>rated</th><th>mean score</th><th>± SE</th><th>task done</th><th>flags</th></tr>
+    ${rows.map((r) => `<tr><td>${r.task.replace("robocasa-", "")}</td><td>${r.model}</td><td>${r.rated}/${r.total}</td>
+      <td>${fmt(r.mean)}</td><td>${fmt(r.se)}</td><td>${r.task_done == null ? "–" : Math.round(100 * r.task_done) + "%"}</td>
+      <td class="muted">${Object.entries(r.flags).map(([k, v]) => `${k} ${v}`).join(", ")}</td></tr>`).join("")}</table>`;
+}
+
+document.addEventListener("click", (e) => {
+  const t = e.target;
+  const g = groups[index];
+  if (t.id === "prev") { index = Math.max(0, index - 1); selected = 0; return render(); }
+  if (t.id === "next") { index = Math.min(groups.length - 1, index + 1); selected = 0; return render(); }
+  if (t.id === "nextUnrated") {
+    const n = groups.findIndex((gr, k) => k > index && gr.items.some((it) => !isRated(it)));
+    const first = groups.findIndex((gr) => gr.items.some((it) => !isRated(it)));
+    index = n >= 0 ? n : Math.max(first, 0); selected = 0; return render();
+  }
+  if (t.id === "reveal") { reveal = !reveal; return render(); }
+  if (t.id === "raw") { raw = !raw; return render(); }
+  if (t.id === "sync") return syncAll();
+  if (t.id === "summaryBtn") { showSummary = !showSummary; t.classList.toggle("on", showSummary); return render(); }
+  const card = t.closest && t.closest("[data-card]");
+  if (card) selected = parseInt(card.dataset.card);
+  if (t.dataset.i == null) { if (card) highlight(); return; }
+  const item = g.items[parseInt(t.dataset.i)];
+  const r = rating(item);
+  if (t.dataset.score) r.score = parseInt(t.dataset.score);
+  else if (t.dataset.done) r.task_done = t.dataset.done === "1" ? (r.task_done === true ? null : true) : (r.task_done === false ? null : false);
+  else if (t.dataset.flag) r.flags = r.flags.includes(t.dataset.flag) ? r.flags.filter((f) => f !== t.dataset.flag) : [...r.flags, t.dataset.flag];
+  else return;
+  save(item);
+  updateCard(parseInt(t.dataset.i));
+});
+
+document.addEventListener("change", (e) => {
+  if (e.target.id === "speed") document.querySelectorAll("video").forEach((v) => (v.playbackRate = parseFloat(e.target.value)));
+  if (e.target.tagName === "TEXTAREA") { const item = groups[index].items[parseInt(e.target.dataset.i)]; rating(item).note = e.target.value; save(item); }
+});
+
+function highlight() {
+  document.querySelectorAll("[data-card]").forEach((c) => c.classList.toggle("selected", parseInt(c.dataset.card) === selected));
+}
+
+function updateCard(i) {
+  // Update buttons in place so videos keep playing.
+  const item = groups[index].items[i];
+  const r = ratings[item.id] || {};
+  const card = document.querySelector(`[data-card="${i}"]`);
+  card.querySelectorAll("[data-score]").forEach((b) => b.classList.toggle("on", r.score === parseInt(b.dataset.score)));
+  card.querySelectorAll("[data-done]").forEach((b) => b.classList.toggle("on", r.task_done === (b.dataset.done === "1")));
+  card.querySelectorAll("[data-flag]").forEach((b) => b.classList.toggle("on", (r.flags || []).includes(b.dataset.flag)));
+  card.classList.toggle("rated", isRated(item));
+  selected = i; highlight();
+}
+
+function syncAll() { document.querySelectorAll("video").forEach((v) => { v.currentTime = 0; v.play(); }); }
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "TEXTAREA" || showSummary) return;
+  const g = groups[index];
+  if (e.key === "ArrowRight") { $("next").click(); return; }
+  if (e.key === "ArrowLeft") { $("prev").click(); return; }
+  if (e.key === " ") { e.preventDefault(); syncAll(); return; }
+  const letter = e.key.toUpperCase().charCodeAt(0) - 65;
+  if (e.key.length === 1 && /[a-x]/i.test(e.key) && !"yn".includes(e.key.toLowerCase()) && letter < g.items.length) { selected = letter; highlight(); return; }
+  const item = g.items[selected];
+  if (!item) return;
+  const r = rating(item);
+  if (/^[1-5]$/.test(e.key)) r.score = parseInt(e.key);
+  else if (e.key.toLowerCase() === "y") r.task_done = true;
+  else if (e.key.toLowerCase() === "n") r.task_done = false;
+  else return;
+  save(item); updateCard(selected);
+});
+
+load();
+</script>
+</body>
+</html>
