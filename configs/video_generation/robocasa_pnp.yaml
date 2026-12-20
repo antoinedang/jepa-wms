@@ -382,6 +382,7 @@ comparison:
   continue_on_error: true # Record a failing episode in failures.json and move on instead of aborting the run.
   max_consecutive_failures: 3 # Abort after this many failures in a row (likely OOM / broken model, not a bad episode).
   output_size: [224, 224] # Width/height for aligned videos and frame metrics.
+  conditioning_size: 512 # Video-model conditioning frame rendered at 512x512; planner and metrics stay at img_size.
   fps: 16 # Playback rate written to output MP4s; does not change model sampling.
   metrics:
     lpips: false # Also compute learned perceptual distance; requires loading the LPIPS metric network.

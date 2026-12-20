@@ -56,5 +56,4 @@ video_generation:
 comparison:
   reference_source: replay # Render expert frames from demo states (raw demos have no images).
   reference_frames: 64 # Evenly spaced replayed frames per demonstration.
-  conditioning_size: 512 # Video-model conditioning frame rendered at 512x512 instead of 224x224.
   unique_trajectories: true # Never sample the same demonstration twice in one run.
