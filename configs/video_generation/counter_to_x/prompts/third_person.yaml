@@ -1,0 +1,15 @@
+# Controlled pair with first_person.yaml: the same sentences word for word, narrated in the third person.
+# Any rating difference between the two is the grammatical person alone.
+meta:
+  prompt_variant: third_person
+video_generation:
+  prompt:
+    prompt_template: >-
+      The white robot arm in this kitchen is filmed by a fixed camera. It reaches for the
+      {object_description} on the counter, closes its gripper on it and lifts it. Then {task_description} It
+      does not touch the {distractor_description}.
+    task_descriptions:
+      robocasa-PnPCounterToCab: it carries it into the open cabinet above it, sets it on the shelf, opens its gripper and pulls back.
+      robocasa-PnPCounterToSink: it carries it over the sink, lowers it into the basin, opens its gripper and lifts back out.
+      robocasa-PnPCounterToMicrowave: it carries it into the open microwave, sets it on the plate, opens its gripper and pulls back.
+      robocasa-PnPCounterToStove: it carries it over to the pan on the stove, lowers it in, opens its gripper and lifts away.
