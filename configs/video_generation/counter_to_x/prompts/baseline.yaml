@@ -1,0 +1,3 @@
+# The prompt used in the model screen (robocasa_counter_to_x.yaml), labelled so ratings can compare against it.
+meta:
+  prompt_variant: baseline

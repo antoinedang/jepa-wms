@@ -1,0 +1,17 @@
+# Screenplay with a clock: each stage gets a share of the clip, and the last quarter is a held end state.
+# Targets the two failure modes seen so far: unfinished tasks and tasks finished off-camera.
+meta:
+  prompt_variant: timeline
+video_generation:
+  prompt:
+    robot_description: the white Panda robot arm
+    prompt_template: >-
+      Fixed camera, nothing leaves the frame. Timeline of the clip. First quarter: {robot_description}
+      reaches the {object_description} and closes its gripper on it. Second quarter: it lifts the
+      {object_description}. Third quarter: {task_description} Final quarter: the robot is still, and the
+      {object_description} is clearly visible in its new place. The {distractor_description} never move.
+    task_descriptions:
+      robocasa-PnPCounterToCab: it moves the {object_description} into the open cabinet, sets it on the shelf, lets go and backs out.
+      robocasa-PnPCounterToSink: it moves the {object_description} over the sink, lowers it into the basin, lets go and lifts out.
+      robocasa-PnPCounterToMicrowave: it moves the {object_description} into the microwave, sets it on the plate, lets go and backs out.
+      robocasa-PnPCounterToStove: it moves the {object_description} over the stove, lowers it into the pan, lets go and lifts away.

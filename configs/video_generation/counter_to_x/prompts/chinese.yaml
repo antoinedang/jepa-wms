@@ -1,0 +1,74 @@
+# Full Chinese translation of the baseline, with Chinese object names. Wan and Hunyuan were trained on large
+# amounts of Chinese captions (Wan's own negative prompt is Chinese). Objects without an alias fall back to
+# their English name inside the Chinese sentence.
+meta:
+  prompt_variant: chinese
+video_generation:
+  prompt:
+    robot_description: 一台装在移动底座上的白色 Panda 机械臂，位于厨房中，由固定在机械臂旁边的摄像机拍摄
+    prompt_template: >-
+      固定机位拍摄的连续视频：{robot_description}。任务：{task_description}
+      场景中的其他物体（{distractor_description}）不会被触碰，始终保持原位。只有{object_description}会移动，并且只在被夹爪夹住时移动。
+      机械臂、物体、台面、橱柜和电器始终保持形状不变；不会瞬移，也不会变形。
+    task_descriptions:
+      robocasa-PnPCounterToCab: 机械臂伸向台面上的{object_description}，夹住并抬起它，把它送进台面上方打开的橱柜，放在橱柜隔板上，松开夹爪，然后把夹爪从橱柜中收回。
+      robocasa-PnPCounterToSink: 机械臂伸向台面上的{object_description}，夹住并抬起它，移到水槽上方，把它放进水槽底部，松开夹爪，然后把夹爪从水槽中抬起。
+      robocasa-PnPCounterToMicrowave: 机械臂伸向台面上的{object_description}，夹住并抬起它，送进打开的微波炉，放在微波炉里的盘子上，松开夹爪，然后收回。
+      robocasa-PnPCounterToStove: "{object_description}放在台面的盘子上。机械臂夹住它，从盘子上抬起，移到炉灶上的平底锅上方，把它放进锅里，松开夹爪，然后把夹爪移开。"
+    object_aliases:
+      apple: 苹果
+      avocado: 牛油果
+      banana: 香蕉
+      beer: 啤酒
+      bell_pepper: 甜椒
+      boxed_food: 盒装食品
+      bottled_drink: 瓶装饮料
+      bottled_water: 瓶装水
+      bowl: 碗
+      bread: 面包
+      broccoli: 西兰花
+      can: 罐头
+      canned_food: 罐头食品
+      carrot: 胡萝卜
+      cereal: 麦片盒
+      cheese: 奶酪
+      chips: 薯片
+      chocolate: 巧克力
+      coconut: 椰子
+      coffee_cup: 咖啡杯
+      corn: 玉米
+      croissant: 羊角面包
+      cucumber: 黄瓜
+      cupcake: 纸杯蛋糕
+      donut: 甜甜圈
+      egg: 鸡蛋
+      eggplant: 茄子
+      garlic: 大蒜
+      jam: 果酱
+      jug: 水壶
+      ketchup: 番茄酱
+      kiwi: 猕猴桃
+      lemon: 柠檬
+      lime: 青柠
+      liquor: 酒瓶
+      mango: 芒果
+      milk: 牛奶
+      onion: 洋葱
+      orange: 橙子
+      pan: 平底锅
+      peach: 桃子
+      pear: 梨
+      pineapple: 菠萝
+      plate: 盘子
+      pot: 锅
+      potato: 土豆
+      soap_dispenser: 洗手液瓶
+      spray: 喷雾瓶
+      squash: 南瓜
+      steak: 牛排
+      sweet_potato: 红薯
+      teapot: 茶壶
+      tomato: 番茄
+      watermelon: 西瓜
+      wine_glass: 酒杯
+      yogurt: 酸奶

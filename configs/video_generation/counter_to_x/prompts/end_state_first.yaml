@@ -1,0 +1,17 @@
+# Structure inverted: the final frame is described first (what the planner actually needs as a goal), then
+# the motion that leads there.
+meta:
+  prompt_variant: end_state_first
+video_generation:
+  prompt:
+    robot_description: the white Panda robot arm
+    prompt_template: >-
+      The video ends on this frame: {task_description} The camera is fixed and the whole scene stays in view.
+      How it gets there: {robot_description} grasps the {object_description} on the counter, lifts it,
+      carries it there in one smooth continuous motion, lets go and moves its gripper away. The
+      {distractor_description} do not move.
+    task_descriptions:
+      robocasa-PnPCounterToCab: the {object_description} rests on the shelf inside the open cabinet above the counter, and the empty gripper is out of the cabinet.
+      robocasa-PnPCounterToSink: the {object_description} lies in the bottom of the sink, and the empty gripper is above the sink.
+      robocasa-PnPCounterToMicrowave: the {object_description} sits on the plate inside the open microwave, and the empty gripper is outside it.
+      robocasa-PnPCounterToStove: the {object_description} sits inside the pan on the stove, and the empty gripper is above the pan.
