@@ -184,6 +184,12 @@ class DiffusersImageToVideoGenerator:
             )
 
         if self.config.get("cpu_offload", False):
+            # cosmos_guardrail's CosmosSafetyChecker.to() returns None, which accelerate's offload hook
+            # dereferences; keep the (small) checker out of offload and move it to the GPU directly.
+            if getattr(self.pipeline, "safety_checker", None) is not None:
+                excluded = list(getattr(self.pipeline, "_exclude_from_cpu_offload", []))
+                if "safety_checker" not in excluded:
+                    self.pipeline._exclude_from_cpu_offload = excluded + ["safety_checker"]
             offload_mode = self.config.get("cpu_offload_mode", "model")
             if offload_mode == "sequential":
                 self.pipeline.enable_sequential_cpu_offload()
