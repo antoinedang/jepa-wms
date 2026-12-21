@@ -27,9 +27,9 @@ import yaml
 FLAGS = ["robot static", "robot morphs", "scene moves", "wrong object", "object teleports", "off camera"]
 
 
-def _run_task(run_dir):
+def _run_task_and_variant(run_dir):
     config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
-    return config["task_specification"]["task"]
+    return config["task_specification"]["task"], (config.get("meta") or {}).get("prompt_variant")
 
 
 def scan(roots):
@@ -44,7 +44,9 @@ def scan(roots):
             # teleop dataset's "liquor" label for every demo, so they are not worth rating.
             if "object_category" not in json.loads((episodes[0] / "metadata.json").read_text(encoding="utf-8")):
                 continue
-            key = (run_dir.parent.name, _run_task(run_dir))
+            task, variant = _run_task_and_variant(run_dir)
+            model = f"{run_dir.parent.name} · {variant}" if variant else run_dir.parent.name
+            key = (model, task)
             if key not in latest or run_dir.name > latest[key][0].name:
                 latest[key] = (run_dir, episodes)
 
