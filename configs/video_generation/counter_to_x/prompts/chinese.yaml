@@ -1,11 +1,13 @@
 # Full Chinese translation of the baseline, with Chinese object names. Wan and Hunyuan were trained on large
-# amounts of Chinese captions (Wan's own negative prompt is Chinese). Objects without an alias fall back to
-# their English name inside the Chinese sentence.
+# amounts of Chinese captions (Wan's own negative prompt is Chinese). object_aliases covers every RoboCasa
+# kitchen_objects category so no English leaks into the prompt; "Panda" becomes 七轴 (the arm's 7 joints).
 meta:
   prompt_variant: chinese
 video_generation:
   prompt:
-    robot_description: 一台装在移动底座上的白色 Panda 机械臂，位于厨房中，由固定在机械臂旁边的摄像机拍摄
+    list_separator: 、
+    no_distractors: 没有其他物体
+    robot_description: 一台装在移动底座上的白色七轴机械臂，位于厨房中，由固定在机械臂旁边的摄像机拍摄
     prompt_template: >-
       固定机位拍摄的连续视频：{robot_description}。任务：{task_description}
       场景中的其他物体（{distractor_description}）不会被触碰，始终保持原位。只有{object_description}会移动，并且只在被夹爪夹住时移动。
@@ -17,58 +19,155 @@ video_generation:
       robocasa-PnPCounterToStove: "{object_description}放在台面的盘子上。机械臂夹住它，从盘子上抬起，移到炉灶上的平底锅上方，把它放进锅里，松开夹爪，然后把夹爪移开。"
     object_aliases:
       apple: 苹果
+      apricot: 杏子
+      artichoke: 洋蓟
+      asparagus: 芦笋
       avocado: 牛油果
+      bacon: 培根
+      bagel: 贝果
+      bagged_food: 袋装食品
+      baguette: 法棍面包
+      baking_sheet: 烤盘
       banana: 香蕉
+      bar: 能量棒
+      bar_soap: 肥皂
       beer: 啤酒
+      beet: 甜菜根
       bell_pepper: 甜椒
-      boxed_food: 盒装食品
+      bottle_opener: 开瓶器
       bottled_drink: 瓶装饮料
       bottled_water: 瓶装水
       bowl: 碗
+      boxed_drink: 盒装饮料
+      boxed_food: 盒装食品
       bread: 面包
       broccoli: 西兰花
-      can: 罐头
+      brussel_sprout: 抱子甘蓝
+      burrito: 墨西哥卷饼
+      butter_stick: 黄油块
+      cabbage: 卷心菜
+      cake: 蛋糕
+      can: 易拉罐
+      can_opener: 开罐器
+      candle: 蜡烛
+      candy: 糖果
       canned_food: 罐头食品
+      canola_oil: 菜籽油
+      cantaloupe: 哈密瓜
       carrot: 胡萝卜
+      cauliflower: 花椰菜
+      celery: 芹菜
       cereal: 麦片盒
       cheese: 奶酪
+      cheese_grater: 奶酪刨
+      cherry: 樱桃
+      chicken_breast: 鸡胸肉
+      chili_pepper: 辣椒
       chips: 薯片
       chocolate: 巧克力
       coconut: 椰子
       coffee_cup: 咖啡杯
+      condiment_bottle: 调味瓶
       corn: 玉米
       croissant: 羊角面包
       cucumber: 黄瓜
+      cup: 杯子
       cupcake: 纸杯蛋糕
+      cutting_board: 砧板
+      dates: 椰枣
       donut: 甜甜圈
+      dumpling: 饺子
       egg: 鸡蛋
       eggplant: 茄子
+      fish: 鱼
+      fork: 叉子
       garlic: 大蒜
+      ginger: 生姜
+      grapes: 葡萄
+      ham: 火腿
+      hamburger: 汉堡
+      honey_bottle: 蜂蜜瓶
+      hot_dog: 热狗
+      ice_cream: 冰淇淋
+      ice_cube_tray: 冰格
       jam: 果酱
+      jello_cup: 果冻杯
       jug: 水壶
+      kebabs: 烤肉串
       ketchup: 番茄酱
+      kettle_electric: 电热水壶
+      kettle_non_electric: 烧水壶
       kiwi: 猕猴桃
+      knife: 刀
+      ladle: 汤勺
+      lamb_chop: 羊排
       lemon: 柠檬
+      lemonade: 柠檬水
+      lettuce: 生菜
       lime: 青柠
       liquor: 酒瓶
+      lobster: 龙虾
+      lollipop: 棒棒糖
       mango: 芒果
       milk: 牛奶
+      mug: 马克杯
+      mushroom: 蘑菇
+      olive_oil_bottle: 橄榄油瓶
       onion: 洋葱
       orange: 橙子
       pan: 平底锅
       peach: 桃子
+      peanut_butter: 花生酱
       pear: 梨
+      pickle: 腌黄瓜
       pineapple: 菠萝
+      pitcher: 水罐
+      pizza_cutter: 披萨刀
       plate: 盘子
+      pomegranate: 石榴
+      pork_chop: 猪排
+      pork_loin: 猪里脊
       pot: 锅
       potato: 土豆
+      radish: 萝卜
+      raspberry: 覆盆子
+      rolling_pin: 擀面杖
+      salami: 萨拉米香肠
+      salsa: 莎莎酱
+      sausage: 香肠
+      scallops: 扇贝
+      scissors: 剪刀
+      scone: 司康饼
+      shaker: 调料瓶
+      shrimp: 虾
+      skewers: 烤串
       soap_dispenser: 洗手液瓶
+      spaghetti_box: 意面盒
+      spatula: 锅铲
+      sponge: 海绵
+      spoon: 勺子
       spray: 喷雾瓶
       squash: 南瓜
       steak: 牛排
+      strawberry: 草莓
+      sushi: 寿司
       sweet_potato: 红薯
+      syrup_bottle: 糖浆瓶
+      tacos: 墨西哥玉米饼
+      tangerine: 橘子
       teapot: 茶壶
+      thermos: 保温杯
+      tofu: 豆腐
       tomato: 番茄
+      tongs: 夹子
+      tray: 托盘
+      vinegar: 醋
+      waffle: 华夫饼
+      walnut: 核桃
+      water_bottle: 水瓶
       watermelon: 西瓜
+      whisk: 打蛋器
+      wine: 葡萄酒
       wine_glass: 酒杯
       yogurt: 酸奶
+      zucchini: 西葫芦

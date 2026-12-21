@@ -26,7 +26,11 @@ def render(task_file, overlay, obj, distractors):
     aliases = prompt_config.get("object_aliases", {}) or {}
     names = [d.strip() for d in distractors.split(",") if d.strip()]
     prompt_config["object_description"] = aliases.get(obj, obj.replace("_", " "))
-    prompt_config["distractor_description"] = ", ".join(aliases.get(d, d.replace("_", " ")) for d in names)
+    prompt_config["distractor_description"] = (
+        prompt_config.get("list_separator", ", ").join(aliases.get(d, d.replace("_", " ")) for d in names)
+        if names
+        else prompt_config.get("no_distractors", "no other objects")
+    )
     prompt = build_task_prompt(prompt_config, params["task_specification"]["task"], "reach-pick-place")
     assert prompt_config["object_description"] in prompt, f"{overlay.name} does not name the object"
     return params["meta"].get("prompt_variant", overlay.stem), prompt

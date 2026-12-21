@@ -254,7 +254,11 @@ def episode_scene_fields(episode_info, prompt_config):
         "object_description": aliases.get(target.category, target.phrase),
         "object_category": target.category,
         "object_label_in_dataset": target.label,
-        "distractor_description": ", ".join(distractors) if distractors else "no other objects",
+        "distractor_description": (
+            prompt_config.get("list_separator", ", ").join(distractors)
+            if distractors
+            else prompt_config.get("no_distractors", "no other objects")
+        ),
         "distractor_categories": [o.category for name, o in objects.items() if name != "obj"],
     }
 
