@@ -24,7 +24,7 @@ from urllib.parse import parse_qs, urlparse
 
 import yaml
 
-FLAGS = ["robot static", "robot morphs", "scene moves", "wrong object", "object teleports"]
+FLAGS = ["robot static", "robot morphs", "scene moves", "wrong object", "object teleports", "off camera"]
 
 
 def _run_task(run_dir):
@@ -39,6 +39,10 @@ def scan(roots):
         for run_dir in sorted(Path(root).glob("*/run_*")):
             episodes = [p for p in sorted(run_dir.glob("episode_*")) if (p / "metadata.json").exists()]
             if not episodes or not (run_dir / "config.yaml").exists():
+                continue
+            # Runs without object_category predate mesh-based object naming: their prompts use the
+            # teleop dataset's "liquor" label for every demo, so they are not worth rating.
+            if "object_category" not in json.loads((episodes[0] / "metadata.json").read_text(encoding="utf-8")):
                 continue
             key = (run_dir.parent.name, _run_task(run_dir))
             if key not in latest or run_dir.name > latest[key][0].name:

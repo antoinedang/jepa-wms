@@ -23,7 +23,7 @@
   .row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; align-items: center; font-size: 13px; }
   .flag { font-size: 12px; padding: 2px 6px; }
   textarea { width: 100%; box-sizing: border-box; background: #16181c; color: #e6e6e6; border: 1px solid #444; margin-top: 6px; height: 32px; }
-  details { font-size: 12px; color: #aaa; margin-top: 4px; }
+  .prompt { font-size: 13px; color: #ccc; background: #16181c; border: 1px solid #333; border-radius: 4px; padding: 8px 10px; margin: 8px 0; white-space: pre-wrap; }
   table { border-collapse: collapse; font-size: 14px; }
   td, th { border-bottom: 1px solid #333; padding: 4px 10px; text-align: left; }
   .muted { color: #999; font-size: 13px; }
@@ -83,6 +83,8 @@ function render() {
   $("reveal").classList.toggle("on", reveal);
   $("raw").classList.toggle("on", raw);
   const speed = parseFloat($("speed").value);
+  const prompts = [...new Set(g.items.map((item) => item.prompt))];
+  const sharedPrompt = prompts.length === 1 ? prompts[0] : null;
   const cards = g.items.map((item, i) => {
     const r = ratings[item.id] || {};
     const scoreBtns = [1, 2, 3, 4, 5].map((s) =>
@@ -98,17 +100,21 @@ function render() {
         <button data-i="${i}" data-done="0" class="no ${r.task_done === false ? "on" : ""}">no</button></div>
       <div class="row">${flagBtns}</div>
       <textarea data-i="${i}" placeholder="note">${r.note || ""}</textarea>
-      <details><summary>prompt</summary>${item.prompt}</details>
+      ${!sharedPrompt && reveal ? `<div class="prompt">${item.prompt}</div>` : ""}
     </div>`;
   }).join("");
+  const promptBlock = sharedPrompt
+    ? `<div class="prompt">${sharedPrompt}</div>`
+    : `<div class="muted">Prompts differ per video; they are shown on each card when models are revealed.</div>`;
   $("main").innerHTML = `
     <div class="expert">
       <div><div class="muted">expert (replayed demo)</div><video src="${file(g.expert)}" autoplay loop muted playsinline></video></div>
       <div><div class="muted">conditioning frame</div><img src="${file(g.conditioning)}"></div>
-      <div class="text"><b>${g.instruction || ""}</b><br><span class="muted">target object (from mesh): ${g.object || "?"}</span><br><br>
+      <div class="text"><b>${g.instruction || ""}</b><br><span class="muted">target object (from mesh): ${g.object}</span><br><br>
         <span class="muted">Score: 5 = usable goal video (does the task, physically plausible), 3 = partly right,
-        1 = useless. "Task done" = the object ends where the instruction says.</span></div>
+        1 = useless. "Task done" = the object ends where the instruction says, visibly in frame.</span></div>
     </div>
+    ${promptBlock}
     <div class="grid">${cards}</div>`;
   document.querySelectorAll("video").forEach((v) => (v.playbackRate = speed));
   progress();
