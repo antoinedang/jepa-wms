@@ -28,7 +28,7 @@ FLAGS = ["robot static", "robot morphs", "scene moves", "wrong object", "object 
 
 
 def _run_task(run_dir):
-    config = yaml.safe_load((run_dir / "config.yaml").read_text())
+    config = yaml.safe_load((run_dir / "config.yaml").read_text(encoding="utf-8"))
     return config["task_specification"]["task"]
 
 
@@ -47,7 +47,7 @@ def scan(roots):
     groups = {}
     for (model, task), (run_dir, episodes) in sorted(latest.items()):
         for episode_dir in episodes:
-            meta = json.loads((episode_dir / "metadata.json").read_text())
+            meta = json.loads((episode_dir / "metadata.json").read_text(encoding="utf-8"))
             group_key = f"{task}|{meta['trajectory_index']}"
             group = groups.setdefault(
                 group_key,
@@ -87,14 +87,14 @@ class Store:
     def __init__(self, path):
         self.path = Path(path)
         self.lock = threading.Lock()
-        self.ratings = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.ratings = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
 
     def put(self, item_id, rating):
         with self.lock:
             rating["rated_at"] = datetime.now(timezone.utc).isoformat()
             self.ratings[item_id] = rating
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.ratings, indent=1, sort_keys=True))
+            tmp.write_text(json.dumps(self.ratings, indent=1, sort_keys=True), encoding="utf-8")
             tmp.replace(self.path)
 
 
