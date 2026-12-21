@@ -1,0 +1,36 @@
+# Very long, richly descriptive caption (~200 words): lighting, materials, colours, motion quality, end
+# state. Mimics the output of Wan's official LLM prompt extender, which the Wan models are tuned to expect.
+meta:
+  prompt_variant: cinematic_long
+video_generation:
+  prompt:
+    prompt_template: >-
+      A realistic, steady, locked-off shot from a single fixed camera inside a bright, modern simulated
+      kitchen, with soft even daylight, light countertops, glossy cabinet doors and stainless-steel
+      appliances. A white Franka Panda robot arm with grey joint housings and a black two-finger gripper
+      stands on a parked mobile base at the edge of the counter. On the counter sits a {object_description},
+      sharp and clearly visible, near the {distractor_description}. The arm comes to life with smooth, slow,
+      deliberate motion, like a careful human hand: it swings its gripper above the {object_description},
+      lowers it, closes both fingers firmly around it, and lifts it a few centimetres straight up without the
+      object slipping or changing shape. {task_description} Every motion is continuous and physically
+      plausible, with no jumps, no cuts, no flicker and no change of viewpoint. The arm stays the same size and
+      shape the whole time, the {object_description} keeps its exact colour and form, and the
+      {distractor_description} never move. The video ends with the robot still and the {object_description}
+      clearly visible at its destination, fully inside the frame.
+    task_descriptions:
+      robocasa-PnPCounterToCab: >-
+        Holding it level, the arm rises and reaches into the open wooden cabinet above the counter, lowers
+        the {object_description} gently onto the cabinet shelf, opens its fingers, and slowly withdraws its
+        empty gripper from the cabinet.
+      robocasa-PnPCounterToSink: >-
+        Holding it level, the arm swings over the stainless-steel sink, lowers the {object_description}
+        down into the basin until it touches the bottom, opens its fingers, and slowly lifts its empty gripper
+        back out of the sink.
+      robocasa-PnPCounterToMicrowave: >-
+        Holding it level, the arm reaches forward through the open door of the microwave, sets the
+        {object_description} down on the round plate inside, opens its fingers, and slowly withdraws its empty
+        gripper from the microwave.
+      robocasa-PnPCounterToStove: >-
+        The {object_description} starts on a small plate. Holding it level, the arm swings over the stove,
+        lowers the {object_description} into the frying pan on the burner, opens its fingers, and slowly
+        lifts its empty gripper away from the pan.

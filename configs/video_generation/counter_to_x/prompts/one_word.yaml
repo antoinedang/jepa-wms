@@ -1,0 +1,7 @@
+# Extreme minimum: the target object's name and nothing else. Tests how much the image alone drives the
+# video, and whether text is helping or hurting.
+meta:
+  prompt_variant: one_word
+video_generation:
+  prompt:
+    prompt_template: "{object_description}"

@@ -1,0 +1,12 @@
+# Robot-dataset style: the short lowercase imperative that DROID / Bridge / Open-X / AgiBot episodes are
+# labelled with. Cosmos and other robot-tuned models saw this phrasing paired with robot video.
+meta:
+  prompt_variant: dataset_instruction
+video_generation:
+  prompt:
+    prompt_template: "{task_description}"
+    task_descriptions:
+      robocasa-PnPCounterToCab: "pick up the {object_description} and put it in the cabinet"
+      robocasa-PnPCounterToSink: "pick up the {object_description} and put it in the sink"
+      robocasa-PnPCounterToMicrowave: "pick up the {object_description} and put it in the microwave"
+      robocasa-PnPCounterToStove: "pick up the {object_description} from the plate and put it in the pan"

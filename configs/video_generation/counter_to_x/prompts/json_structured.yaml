@@ -1,0 +1,18 @@
+# Machine-style structured spec instead of prose. Some text encoders (T5/UMT5, Qwen-VL in Hunyuan 1.5)
+# handle key/value structure well; others may ignore it. Big structural step.
+meta:
+  prompt_variant: json_structured
+video_generation:
+  prompt:
+    prompt_template: >-
+      {{"camera": "fixed, never moves, whole scene in view", "robot": "white Panda robot arm with
+      two-finger gripper", "object": "{object_description}", "start": "{object_description} on the kitchen
+      counter", "action": "robot grasps the {object_description}, lifts it, {task_description}, releases it,
+      retracts", "end": "{object_description} at the destination, gripper empty, robot still",
+      "unchanged": "{distractor_description}", "forbidden": "teleporting, morphing, objects appearing or
+      disappearing"}}
+    task_descriptions:
+      robocasa-PnPCounterToCab: carries it into the open cabinet above and sets it on the shelf
+      robocasa-PnPCounterToSink: carries it over the sink and lowers it into the basin
+      robocasa-PnPCounterToMicrowave: carries it into the open microwave and sets it on the plate
+      robocasa-PnPCounterToStove: carries it to the stove and lowers it into the pan
