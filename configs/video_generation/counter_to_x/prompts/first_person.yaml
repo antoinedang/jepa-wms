@@ -1,5 +1,5 @@
 # Narrated by the robot. An odd register for a video caption, which is the point: a big step in an unusual
-# direction.
+# direction. third_person.yaml is the same text in the third person, for a controlled comparison.
 meta:
   prompt_variant: first_person
 video_generation:
