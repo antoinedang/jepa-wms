@@ -32,7 +32,7 @@ def _run_task_and_variant(run_dir):
     return config["task_specification"]["task"], (config.get("meta") or {}).get("prompt_variant")
 
 
-def scan(roots):
+def scan(roots, variants_only=False):
     """Return {(task, trajectory): {"items": [...], "expert": path, ...}} for the latest run per (model, task)."""
     latest = {}
     for root in roots:
@@ -45,6 +45,8 @@ def scan(roots):
             if "object_category" not in json.loads((episodes[0] / "metadata.json").read_text(encoding="utf-8")):
                 continue
             task, variant = _run_task_and_variant(run_dir)
+            if variants_only and not variant:
+                continue
             model = f"{run_dir.parent.name} · {variant}" if variant else run_dir.parent.name
             key = (model, task)
             if key not in latest or run_dir.name > latest[key][0].name:
@@ -216,11 +218,12 @@ def main():
     parser.add_argument("--root", action="append", required=True, help="video_generation_eval dir (repeatable)")
     parser.add_argument("--ratings", help="ratings JSON (default: <first root>/ratings.json)")
     parser.add_argument("--task", help="only show tasks containing this substring")
+    parser.add_argument("--variants-only", action="store_true", help="only runs from prompt-variant ablations")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
 
-    groups = scan(args.root)
+    groups = scan(args.root, args.variants_only)
     if args.task:
         groups = [g for g in groups if args.task in g["task"]]
     store = Store(args.ratings or Path(args.root[0]) / "ratings.json")
