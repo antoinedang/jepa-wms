@@ -156,7 +156,10 @@ def main(args_eval, resume_preempt=False):
     if "generation_config" not in wrapper_cfg or "planning_config" not in wrapper_cfg:
         raise ValueError("Path-planning eval requires generation_config and planning_config file paths")
     generation_cfg = _load_config(wrapper_cfg.generation_config)
+    for overlay in wrapper_cfg.get("generation_overlays", None) or []:
+        generation_cfg = OmegaConf.merge(generation_cfg, _load_config(overlay))
     planning_cfg = _load_config(wrapper_cfg.planning_config)
+    goal_source = str(wrapper_cfg.get("goal_source", "generated"))
     profile_name = wrapper_cfg.get("video_model_profile")
     if profile_name is not None:
         profiles = generation_cfg.video_generation.model.get("profiles", {})
@@ -186,7 +189,8 @@ def main(args_eval, resume_preempt=False):
 
     output_folder = wrapper_cfg.get("folder", generation_cfg.get("folder"))
     generation_model = OmegaConf.to_container(generation_cfg.video_generation.model, resolve=True)
-    output_dir = create_unique_run_dir(Path(output_folder) / model_output_name(generation_model))
+    run_name = "expert_goal" if goal_source == "expert" else model_output_name(generation_model)
+    output_dir = create_unique_run_dir(Path(output_folder) / run_name)
     attach_run_log(output_dir)
     for name, config in (
         ("wrapper_config", wrapper_cfg),
@@ -323,6 +327,7 @@ def main(args_eval, resume_preempt=False):
             metric_device=metric_device,
             path_follow_callback=follow_path,
             generated_goal_config=generated_goal_config,
+            goal_source=goal_source,
         )
         log.info(
             "Episode %d/%d trajectory=%d path_success=%s path_end_distance=%.4f cache_hit=%s",

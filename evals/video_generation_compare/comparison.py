@@ -290,7 +290,12 @@ def compare_episode(
     path_follow_callback=None,
     generated_goal_config=None,
     used_trajectories=None,
+    goal_source="generated",
 ):
+    """goal_source="expert" skips the video model and plans toward the demo's own frames, giving an
+    expert-goal baseline on exactly the episodes the generated-goal arms sample."""
+    if goal_source not in ("generated", "expert"):
+        raise ValueError(f"Unknown goal_source {goal_source!r}; expected 'generated' or 'expert'")
     env_subtask = cfg.task_specification.env.get("subtask")
     sample_slice = bool(cfg.task_specification.env.get("sample_subtask_slice", True))
     trajectory_index, observations, states, episode_info = _sample_robocasa_trajectory(
@@ -336,12 +341,15 @@ def compare_episode(
     prompt = build_task_prompt(prompt_config, cfg.task_specification.task, prompt_subtask)
     if scene_fields["object_description"] not in prompt:
         raise ValueError(f"Prompt does not name the target object {scene_fields['object_description']!r}: {prompt}")
-    generation_start = perf_counter()
-    generated = generator.generate(Image.fromarray(conditioning_image), prompt, seed=episode_seed)
-    generation_seconds = perf_counter() - generation_start
-    cache_hit = bool(getattr(generator, "last_cache_hit", False))
-    if getattr(generator, "last_generation_seconds", None) is not None:
-        generation_seconds = float(generator.last_generation_seconds)
+    if goal_source == "expert":
+        generated, generation_seconds, cache_hit = list(reference), 0.0, False
+    else:
+        generation_start = perf_counter()
+        generated = generator.generate(Image.fromarray(conditioning_image), prompt, seed=episode_seed)
+        generation_seconds = perf_counter() - generation_start
+        cache_hit = bool(getattr(generator, "last_cache_hit", False))
+        if getattr(generator, "last_generation_seconds", None) is not None:
+            generation_seconds = float(generator.last_generation_seconds)
     generated_native = [to_rgb_image(frame) for frame in generated]
 
     num_frames = min(len(reference), len(generated_native))
@@ -379,7 +387,8 @@ def compare_episode(
         "model_family": model_config["family"],
         "generation_seconds": generation_seconds,
         "generation_cache_hit": cache_hit,
-        "generation_cache_path": getattr(generator, "last_cache_path", None),
+        "generation_cache_path": None if goal_source == "expert" else getattr(generator, "last_cache_path", None),
+        "goal_source": goal_source,
         "conditioning_shape": list(conditioning_image.shape),
         "conditioning_dtype": str(conditioning_image.dtype),
         "generated_raw_frames": len(generated_native),
