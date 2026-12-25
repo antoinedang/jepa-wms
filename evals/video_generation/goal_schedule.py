@@ -9,6 +9,8 @@ DEFAULT_GENERATED_GOAL = {
     "look_ahead": -1,
     "advance_when_close": False,
     "close_threshold": 0.5,
+    # Record the planner cost from every executed observation to every generated frame (calibration).
+    "log_frame_distances": False,
 }
 
 
@@ -23,6 +25,7 @@ def resolve_generated_goal_config(raw: Mapping[str, Any] | None) -> dict:
     config["look_ahead"] = look_ahead
     config["advance_when_close"] = bool(config["advance_when_close"])
     config["close_threshold"] = float(config["close_threshold"])
+    config["log_frame_distances"] = bool(config["log_frame_distances"])
     if config["close_threshold"] < 0:
         raise ValueError("generated_goal.close_threshold must be non-negative")
     return config

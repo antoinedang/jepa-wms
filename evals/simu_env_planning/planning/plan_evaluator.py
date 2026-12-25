@@ -58,20 +58,40 @@ def _goal_obs_from_rgb_frame(init_obs, frame, cfg):
     return goal_obs
 
 
-def _representation_distance_to_goal(agent, obs, cfg):
-    """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
-    if agent.objective is None:
-        raise RuntimeError("GC_Agent objective is not set; call set_goal before measuring goal distance")
+@torch.no_grad()
+def _encode_obs(agent, obs, cfg):
     current = prepare_obs(cfg.task_specification.obs, obs)
     if isinstance(current, torch.Tensor):
         current = current.unsqueeze(0).to(agent.device)
     else:
         current = current.clone().to(agent.device).unsqueeze(0)
     # encode → (B, ...); objective expects (T, B, ...) like planner rollouts / episode_plot_utils
-    current_enc = agent.model.encode(current, act=False)
-    timed_enc = current_enc.unsqueeze(0)
-    cost = agent.objective(timed_enc, None, keepdims=False)
+    return agent.model.encode(current, act=False).unsqueeze(0)
+
+
+def _representation_distance_to_goal(agent, obs, cfg):
+    """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
+    if agent.objective is None:
+        raise RuntimeError("GC_Agent objective is not set; call set_goal before measuring goal distance")
+    cost = agent.objective(_encode_obs(agent, obs, cfg), None, keepdims=False)
     return float(cost.reshape(-1)[0].item())
+
+
+@torch.no_grad()
+def _frame_distance_matrix(agent, cfg, init_obs, episode_obses, frames):
+    """Planner cost from every executed observation to every generated frame, [len(obs)][len(frames)].
+
+    Temporarily re-targets the agent at each frame; the caller must restore its goal afterwards.
+    """
+    encodings = [_encode_obs(agent, obs, cfg) for obs in episode_obses]
+    columns = []
+    for frame in frames:
+        goal_obs = _goal_obs_from_rgb_frame(init_obs, frame, cfg)
+        if goal_obs["visual"].shape[0] > agent.model.tubelet_size_enc:
+            goal_obs["visual"] = goal_obs["visual"][-agent.model.tubelet_size_enc :]
+        agent.set_goal(prepare_obs(agent.cfg.task_specification.obs, goal_obs))
+        columns.append([float(agent.objective(enc, None, keepdims=False).reshape(-1)[0].item()) for enc in encodings])
+    return [list(row) for row in zip(*columns)]
 
 
 class PlanEvaluator:
@@ -592,6 +612,8 @@ class PlanEvaluator:
         self.prev_pred_frames_over_iterations = []
         self.predicted_best_encs_over_iterations = []
 
+        goal_trace = []
+
         def agent_actor(obs, steps_left, plan_vis_path=None):
             nonlocal goal_obs
             if goal_schedule is not None and generated_goal_frames is not None:
@@ -612,6 +634,7 @@ class PlanEvaluator:
                             goal_schedule.progress_idx,
                             distance,
                         )
+                goal_trace.append({"step": int(env.elapsed_steps()), "goal_idx": int(goal_schedule.goal_idx)})
             act = agent.act(
                 prepare_obs(agent.cfg.task_specification.obs, obs),
                 steps_left=steps_left,
@@ -735,6 +758,13 @@ class PlanEvaluator:
                     "final_progress_idx": goal_schedule.progress_idx,
                     "final_goal_idx": goal_schedule.goal_idx,
                     "advance_events": list(goal_schedule.advance_events),
+                    "goal_trace": goal_trace,
                 }
+                if goal_schedule.config["log_frame_distances"]:
+                    active_goal = agent.goal_state.squeeze(0)
+                    payload["frame_distances"] = _frame_distance_matrix(
+                        agent, cfg, init_obs, episode_obses, generated_goal_frames
+                    )
+                    agent.set_goal(active_goal)
             return payload
         return episode_metrics

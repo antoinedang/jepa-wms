@@ -305,6 +305,7 @@ def main(args_eval, resume_preempt=False):
             "metrics": metrics,
             "trace": trace,
             "generated_goal_schedule": schedule_meta,
+            "frame_distances": rollout.get("frame_distances"),
         }
 
     num_episodes = int(generation_cfg.meta.eval_episodes)

@@ -451,6 +451,8 @@ def compare_episode(
             "generated_goal_schedule": schedule_meta,
             "step_trace": path_result["trace"],
         }
+        if path_result.get("frame_distances") is not None:
+            path_metadata["frame_distances"] = path_result["frame_distances"]
         with (episode_dir / "path_following.json").open("w") as path_file:
             json.dump(path_metadata, path_file, indent=2)
         episode_result.update(

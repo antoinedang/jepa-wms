@@ -80,7 +80,12 @@ def test_schedule_object_records_advance_events():
 
 def test_resolve_generated_goal_defaults():
     config = resolve_generated_goal_config(None)
-    assert config == {"look_ahead": -1, "advance_when_close": False, "close_threshold": 0.5}
+    assert config == {
+        "look_ahead": -1,
+        "advance_when_close": False,
+        "close_threshold": 0.5,
+        "log_frame_distances": False,
+    }
 
 
 def test_wrapper_yaml_exposes_generated_goal_and_composable_paths():
