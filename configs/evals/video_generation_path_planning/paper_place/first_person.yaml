@@ -1,0 +1,4 @@
+# Paper PnPCounterTop place, CEM 15x300, goal = last frame of a generated video (first_person prompt).
+base_config: ../robocasa_pnp_runpod.yaml
+generation_overlays:
+  - configs/video_generation/pnp_counter_top/prompts/first_person.yaml

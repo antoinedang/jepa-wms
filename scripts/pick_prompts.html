@@ -1,0 +1,115 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Prompt ablation picker</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #111214; color: #e6e6e6; }
+  header { position: sticky; top: 0; z-index: 2; background: #1b1d21; border-bottom: 1px solid #333; padding: 10px 16px; }
+  header .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 4px 0; font-size: 13px; }
+  button { background: #2a2d33; color: #e6e6e6; border: 1px solid #444; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  button.on { background: #2f5fd0; border-color: #2f5fd0; }
+  label { cursor: pointer; }
+  .muted { color: #999; font-size: 12px; }
+  .cost { font-size: 15px; font-weight: 600; }
+  code { background: #16181c; border: 1px solid #333; padding: 6px 8px; display: block; white-space: pre-wrap; font-size: 12px; margin-top: 6px; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #2c2f35; padding: 8px; vertical-align: top; text-align: left; font-size: 13px; }
+  th { position: sticky; top: var(--hdr, 150px); background: #17191c; z-index: 1; }
+  th.var, td.var { width: 210px; }
+  tr.picked td { background: #16223a; }
+  td.var b { font-size: 14px; }
+  .prompt { white-space: pre-wrap; line-height: 1.35; color: #d6d6d6; }
+  .words { color: #888; font-size: 11px; margin-top: 4px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header id="hdr">
+  <div class="row"><strong>Prompt ablation picker</strong>
+    <span class="muted">Tick the variants (rows) and models to include. Saved automatically.</span>
+    <span id="saved" class="muted"></span></div>
+  <div class="row" id="models"></div>
+  <div class="row">
+    <span>tasks:</span><span id="tasks"></span>
+    <label>demos per task <select id="episodes"><option>1</option><option>2</option><option>4</option><option>8</option></select></label>
+    <button id="onlyPicked">show picked only</button>
+  </div>
+  <div class="row"><span class="cost" id="cost"></span><span class="muted" id="costDetail"></span></div>
+  <code id="cmd"></code>
+</header>
+<table><thead><tr id="head"></tr></thead><tbody id="body"></tbody></table>
+<script>
+let data, sel = { variants: [], models: [], tasks: [], episodes: 1 }, onlyPicked = false;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+async function load() {
+  data = await (await fetch("/api/data")).json();
+  sel = data.selection || { variants: [], models: [], tasks: [...data.tasks], episodes: 1 };
+  $("episodes").value = String(sel.episodes);
+  render();
+}
+
+function save() {
+  fetch("/api/save", { method: "POST", body: JSON.stringify(sel) })
+    .then((r) => r.json()).then((r) => ($("saved").textContent = "saved to " + r.saved));
+}
+
+function toggle(list, value) {
+  const i = list.indexOf(value);
+  i >= 0 ? list.splice(i, 1) : list.push(value);
+  save(); render();
+}
+
+function words(text) { return /[\u4e00-\u9fff]/.test(text) ? text.length + " characters" : text.split(/\s+/).length + " words"; }
+
+function render() {
+  $("models").innerHTML = "<span>models:</span>" + data.models.map((m) =>
+    `<label><input type="checkbox" data-model="${m.name}" ${sel.models.includes(m.name) ? "checked" : ""}>
+     ${m.name} <span class="muted">${Math.round(m.seconds / 60 * 10) / 10} min/video</span></label>`).join("");
+  $("tasks").innerHTML = data.tasks.map((t) =>
+    `<label><input type="checkbox" data-task="${t}" ${sel.tasks.includes(t) ? "checked" : ""}> ${t}</label>`).join(" ");
+  $("head").innerHTML = `<th class="var">variant</th>` + data.tasks.filter((t) => sel.tasks.includes(t) || !sel.tasks.length).map((t) =>
+    `<th>${t}<div class="muted">example: ${data.scenes[t].object}; others: ${data.scenes[t].distractors || "none"}</div></th>`).join("");
+  const shownTasks = data.tasks.filter((t) => sel.tasks.includes(t) || !sel.tasks.length);
+  $("body").innerHTML = data.variants.map((v) => {
+    const picked = sel.variants.includes(v.name);
+    return `<tr class="${picked ? "picked" : ""} ${onlyPicked && !picked ? "hidden" : ""}">
+      <td class="var"><label><input type="checkbox" data-variant="${v.name}" ${picked ? "checked" : ""}> <b>${v.name}</b></label>
+        <div class="muted">${esc(v.description)}</div></td>
+      ${shownTasks.map((t) => `<td><div class="prompt">${esc(v.prompts[t])}</div><div class="words">${words(v.prompts[t])}</div></td>`).join("")}
+    </tr>`;
+  }).join("");
+  $("onlyPicked").classList.toggle("on", onlyPicked);
+  summary();
+  document.documentElement.style.setProperty("--hdr", $("hdr").offsetHeight + "px");
+}
+
+function summary() {
+  const c = data.cost, n = sel.variants.length * sel.tasks.length * sel.episodes;
+  let seconds = 0;
+  for (const name of sel.models) {
+    const m = data.models.find((x) => x.name === name);
+    seconds += n * (m.seconds * 1 + c.unit_overhead) + c.model_download;
+  }
+  const videos = n * sel.models.length;
+  $("cost").textContent = videos ? `${videos} videos · ~${(seconds / 3600).toFixed(1)} h · ~$${(seconds / 3600 * c.dollars_per_hour).toFixed(2)}` : "nothing selected";
+  $("costDetail").textContent = `${sel.variants.length} variants × ${sel.tasks.length} tasks × ${sel.episodes} demos × ${sel.models.length} models; L40S $${c.dollars_per_hour}/h incl. ~${c.unit_overhead}s per unit + ~${c.model_download / 60} min download per model`;
+  $("cmd").textContent = videos
+    ? `bash scripts/runpod_model_compare_all.sh --timeout 90m --tasks ${sel.tasks.join(",")} --episodes ${sel.episodes} --prompts ${sel.variants.join(",")} --ephemeral-hf-cache /root/hf_hub ${sel.models.join(" ")}`
+    : "(pick at least one variant, task and model)";
+}
+
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.dataset.variant) toggle(sel.variants, t.dataset.variant);
+  else if (t.dataset.model) toggle(sel.models, t.dataset.model);
+  else if (t.dataset.task) toggle(sel.tasks, t.dataset.task);
+  else if (t.id === "episodes") { sel.episodes = parseInt(t.value); save(); summary(); }
+});
+$("onlyPicked").onclick = () => { onlyPicked = !onlyPicked; render(); };
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# json_structured (top-rated with first_person in the counter-to-X ablation), rewritten for the paper's
+# PnPCounterTop "place" segment: the object starts in the gripper and ends on a clear counter spot.
+meta:
+  prompt_variant: json_structured
+video_generation:
+  prompt:
+    prompt_template: >-
+      {{"camera": "fixed, never moves, whole scene in view", "robot": "white Panda robot arm with
+      two-finger gripper", "object": "{object_description}", "start": "{object_description} held in the
+      gripper above the kitchen counter", "action": "robot carries the {object_description} to a clear spot
+      on the same counter at least 10 cm away, lowers it until it rests, opens the gripper, retracts",
+      "end": "{object_description} resting on the counter, gripper empty, robot still", "forbidden":
+      "teleporting, morphing, objects appearing or disappearing"}}

@@ -159,6 +159,9 @@ video_generation:
         # 93 frames kept: Cosmos is trained on a fixed clip length, unlike the other families.
         family: cosmos_v2w
         model_id: nvidia/Cosmos-Predict2-14B-Video2World
+        # Repo root also holds six 26.6 GB non-Diffusers .pt checkpoints (196 GB total);
+        # the Diffusers components below are ~37 GB.
+        allow_patterns: [model_index.json, scheduler/*, text_encoder/*, tokenizer/*, transformer/*, vae/*]
         dtype: bfloat16
         cpu_offload: true
         width: 480 # budget vs card 1280x704
@@ -174,6 +177,21 @@ video_generation:
           unnatural transitions, outdated special effects, fake elements, unconvincing visuals,
           poorly edited content, jump cuts, visual noise, and flickering. Overall, the video is of
           poor quality. Teleporting objects, morphing objects, sliding without grasp, object melting.
+      cosmos_predict25_14b_480p:
+        # HF nvidia/Cosmos-Predict2.5-14B, Diffusers weights on the diffusers/base/post-trained
+        # branch (~43 GB). Cosmos2_5_PredictBasePipeline defaults: 93 frames, 36 steps,
+        # guidance 7.0, 704x1280. negative_prompt unset => the pipeline's official default.
+        # Needs `cosmos_guardrail` (NVIDIA's required safety checker; installed by bootstrap).
+        family: cosmos25
+        model_id: nvidia/Cosmos-Predict2.5-14B
+        revision: diffusers/base/post-trained
+        dtype: bfloat16
+        cpu_offload: true
+        width: 480 # budget vs card 1280x704
+        height: 480
+        num_frames: 93 # pipeline default (fixed training clip length)
+        num_inference_steps: 36 # pipeline default
+        guidance_scale: 7.0 # pipeline default
       skyreels_v2_i2v_14b_540p:
         # HF Skywork/SkyReels-V2-I2V-14B-540P-Diffusers card: UniPC flow_shift=5.0 for I2V,
         # steps=50, guidance=5.0, 97 frames at 544x960. Wan2.1-based, so the Wan negative applies.
@@ -298,6 +316,12 @@ video_generation:
         negative_prompt: >-
           blurry, flickering, morphing objects, discontinuous motion, teleporting,
           sliding without grasp, object melting, camera shake
+      static_baseline:
+        # Repeats the conditioning frame (robot never moves): the metric's floor, and a CPU smoke.
+        backend: static
+        family: static
+        model_id: static-baseline
+        num_frames: 49
       # --- Optional closed API ceilings (compare-only later; not the default Runpod path) ---
       # Keys: GOAPI_API_KEY (+ optional KIE_API_KEY to host the conditioning frame),
       #       KIE_API_KEY, ARK_API_KEY. ~$0.20–$1.50/clip depending on duration/tier.
@@ -358,6 +382,7 @@ comparison:
   continue_on_error: true # Record a failing episode in failures.json and move on instead of aborting the run.
   max_consecutive_failures: 3 # Abort after this many failures in a row (likely OOM / broken model, not a bad episode).
   output_size: [224, 224] # Width/height for aligned videos and frame metrics.
+  conditioning_size: 512 # Video-model conditioning frame rendered at 512x512; planner and metrics stay at img_size.
   fps: 16 # Playback rate written to output MP4s; does not change model sampling.
   metrics:
     lpips: false # Also compute learned perceptual distance; requires loading the LPIPS metric network.

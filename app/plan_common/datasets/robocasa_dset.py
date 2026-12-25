@@ -217,9 +217,13 @@ class RoboCasaDataset(TrajDataset):
 
                             # Check for hdf5 files in this date directory
                             for root, _, files in os.walk(item_path):
-                                for file in files:
-                                    if file.endswith("im128_randcams.hdf5") or file.endswith("im128.hdf5"):
-                                        human_files.append(os.path.join(root, file))
+                                image_files = [
+                                    f for f in files if f.endswith("im128_randcams.hdf5") or f.endswith("im128.hdf5")
+                                ]
+                                # Raw demos (states only) are replay-rendered by evals that need frames.
+                                if not image_files and "demo.hdf5" in files:
+                                    image_files = ["demo.hdf5"]
+                                human_files.extend(os.path.join(root, f) for f in image_files)
 
                     if human_files:
                         human_files.sort()  # Ensure consistent ordering

@@ -1,0 +1,106 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Planning results</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #111214; color: #e6e6e6; font-size: 13px; }
+  header { position: sticky; top: 0; z-index: 2; background: #1b1d21; border-bottom: 1px solid #333; padding: 10px 16px; }
+  h1 { font-size: 15px; margin: 0 0 6px; }
+  .muted { color: #999; font-size: 12px; }
+  table.summary { border-collapse: collapse; margin: 6px 0; }
+  table.summary td, table.summary th { padding: 3px 10px; border-bottom: 1px solid #2c2f35; text-align: left; }
+  .bar { display: inline-block; height: 8px; background: #3fa36b; vertical-align: middle; }
+  .ref { color: #e0b050; }
+  main { padding: 10px 16px; }
+  .row { margin: 14px 0 22px; }
+  .row h2 { font-size: 14px; margin: 0 0 6px; }
+  .cells { display: grid; grid-template-columns: repeat(var(--n), minmax(300px, 1fr)); gap: 10px; }
+  .cell { background: #1a1c20; border: 1px solid #2c2f35; border-radius: 6px; padding: 8px; }
+  .cell.ok { border-color: #3fa36b; }
+  .cell.fail { border-color: #8a3a3a; }
+  .cell video { width: 100%; display: block; background: #000; }
+  .cell img { width: 48%; }
+  .badge { font-weight: 600; }
+  .ok .badge { color: #5fd08b; }
+  .fail .badge { color: #e07070; }
+  .prompt { white-space: pre-wrap; color: #bbb; font-size: 11px; margin-top: 4px; }
+  .caption { color: #888; font-size: 11px; }
+  button { background: #2a2d33; color: #e6e6e6; border: 1px solid #444; border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+  label { margin-right: 12px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Planning results</h1>
+  <div class="muted">Each video is expert demo | generated goal video | robot's actual attempt (for the expert arm the middle panel is the demo again).
+    Paper reference (JEPA-WM, Robocasa Place, CEM L2, 32 eps × 3 seeds): <span class="ref">30.7% ± 8.0</span>.</div>
+  <table class="summary" id="summary"></table>
+  <div id="arms"></div>
+  <div style="margin-top:6px"><button id="playAll">play all visible</button> <button id="pauseAll">pause all</button>
+    <label><input type="checkbox" id="showPrompt"> show prompts</label>
+    <label><input type="checkbox" id="onlyDiff"> only episodes where arms disagree</label></div>
+</header>
+<main id="grid"></main>
+<script>
+let runs = [], shown = new Set();
+const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const $ = (id) => document.getElementById(id);
+
+async function load() {
+  runs = await (await fetch("/api/runs")).json();
+  runs.sort((a, b) => (a.goal_source === "expert" ? -1 : 0) - (b.goal_source === "expert" ? -1 : 0) || a.label.localeCompare(b.label) || b.run.localeCompare(a.run));
+  const seen = new Set();
+  for (const r of runs) if ((r.episodes.length >= 8 || r.calibration) && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
+  render();
+}
+
+function render() {
+  const vis = runs.filter((r) => shown.has(r.id));
+  $("summary").innerHTML = "<tr><th>arm</th><th>run</th><th>success</th><th></th><th>mean end dist</th></tr>" + vis.map((r) => {
+    const n = r.episodes.length, rate = n ? r.successes / n : 0;
+    const dist = n ? r.episodes.reduce((s, e) => s + e.end_distance, 0) / n : 0;
+    return `<tr><td>${esc(r.label)}</td><td class="muted">${esc(r.run)}</td><td>${r.successes}/${n} (${(100 * rate).toFixed(0)}%)</td>
+      <td><span class="bar" style="width:${rate * 160}px"></span></td><td>${dist.toFixed(3)}</td></tr>`;
+  }).join("");
+  $("arms").innerHTML = "<span class='muted'>runs: </span>" + runs.map((r) =>
+    `<label><input type="checkbox" data-run="${esc(r.id)}" ${shown.has(r.id) ? "checked" : ""}> ${esc(r.label)} <span class="muted">${esc(r.run.slice(4, 17))}, ${r.episodes.length} ep</span></label>`).join("");
+
+  const maxEp = Math.max(0, ...vis.map((r) => r.episodes.length));
+  const showPrompt = $("showPrompt").checked, onlyDiff = $("onlyDiff").checked;
+  let html = "";
+  for (let i = 0; i < maxEp; i++) {
+    const eps = vis.map((r) => r.episodes.find((e) => e.episode === i));
+    const outcomes = new Set(eps.filter(Boolean).map((e) => e.success));
+    if (onlyDiff && outcomes.size < 2) continue;
+    const any = eps.find(Boolean);
+    html += `<div class="row"><h2>Episode ${i + 1} · trajectory ${any?.trajectory ?? "?"} · ${esc(any?.object ?? "")}</h2><div class="cells" style="--n:${vis.length}">`;
+    html += eps.map((e, j) => {
+      if (!e) return `<div class="cell"><div class="muted">${esc(vis[j].label)}: no episode</div></div>`;
+      const f = e.files;
+      return `<div class="cell ${e.success ? "ok" : "fail"}">
+        <div><span class="badge">${e.success ? "SUCCESS" : "fail"}</span> · ${esc(vis[j].label)} · end dist ${e.end_distance.toFixed(3)} · ${(e.seconds / 60).toFixed(0)} min</div>
+        ${f.calibration ? `<video src="${f.calibration}" controls loop muted preload="metadata"></video>
+          <div class="caption">robot | waypoint frame | planner cost to waypoint (black) and to other generated frames; bottom: closest generated frame</div>` : ""}
+        ${f.three_way ? `<video src="${f.three_way}" controls loop muted preload="metadata"></video>` : ""}
+        <div>${f.start ? `<img src="${f.start}" title="start frame">` : ""} ${f.goal ? `<img src="${f.goal}" title="goal frame the planner targeted">` : ""}</div>
+        <div class="caption">left: start frame · right: goal frame the planner targeted</div>
+        ${showPrompt && e.prompt ? `<div class="prompt">${esc(e.prompt)}</div>` : ""}
+      </div>`;
+    }).join("");
+    html += "</div></div>";
+  }
+  $("grid").innerHTML = html || "<p class='muted'>No episodes to show.</p>";
+}
+
+document.addEventListener("change", (e) => {
+  const id = e.target.dataset.run;
+  if (id) { e.target.checked ? shown.add(id) : shown.delete(id); }
+  render();
+});
+$("playAll").onclick = () => document.querySelectorAll("video").forEach((v) => { v.currentTime = 0; v.play(); });
+$("pauseAll").onclick = () => document.querySelectorAll("video").forEach((v) => v.pause());
+load();
+</script>
+</body>
+</html>

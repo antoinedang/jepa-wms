@@ -51,6 +51,7 @@ _SUPPORTED_FAMILIES = {
     "svd_i2v",
     "cogvideox_i2v",
     "cosmos_v2w",
+    "cosmos25",
     "hunyuan_i2v",
     "hunyuan15_i2v",
     "skyreels_i2v",
@@ -87,6 +88,18 @@ class DiffusersImageToVideoGenerator:
         load_kwargs = {"torch_dtype": self.dtype, "low_cpu_mem_usage": True}
         if self.config.get("variant"):
             load_kwargs["variant"] = self.config["variant"]
+        if self.config.get("revision"):
+            load_kwargs["revision"] = self.config["revision"]
+        if self.config.get("allow_patterns"):
+            # Some repos also ship large non-Diffusers checkpoints at the root (Cosmos Predict2
+            # 14B: six extra 26.6 GB .pt files); fetch only the listed files, then load locally.
+            from huggingface_hub import snapshot_download
+
+            self.model_id = snapshot_download(
+                self.model_id,
+                revision=load_kwargs.pop("revision", None),
+                allow_patterns=list(self.config["allow_patterns"]),
+            )
 
         if self.family == "wan_i2v":
             pipeline_class = getattr(diffusers, "WanImageToVideoPipeline", None)
@@ -119,6 +132,11 @@ class DiffusersImageToVideoGenerator:
                     "This Diffusers version does not provide Cosmos2VideoToWorldPipeline; "
                     "install a recent Diffusers build (main / >= supporting Cosmos Predict2)."
                 )
+            self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
+        elif self.family == "cosmos25":
+            pipeline_class = getattr(diffusers, "Cosmos2_5_PredictBasePipeline", None)
+            if pipeline_class is None:
+                raise ImportError("This Diffusers version does not provide Cosmos2_5_PredictBasePipeline")
             self.pipeline = pipeline_class.from_pretrained(self.model_id, **load_kwargs)
         elif self.family == "hunyuan_i2v":
             pipeline_class = getattr(diffusers, "HunyuanVideoImageToVideoPipeline", None)
@@ -166,6 +184,12 @@ class DiffusersImageToVideoGenerator:
             )
 
         if self.config.get("cpu_offload", False):
+            # cosmos_guardrail's CosmosSafetyChecker.to() returns None, which accelerate's offload hook
+            # dereferences; keep the (small) checker out of offload and move it to the GPU directly.
+            if getattr(self.pipeline, "safety_checker", None) is not None:
+                excluded = list(getattr(self.pipeline, "_exclude_from_cpu_offload", []))
+                if "safety_checker" not in excluded:
+                    self.pipeline._exclude_from_cpu_offload = excluded + ["safety_checker"]
             offload_mode = self.config.get("cpu_offload_mode", "model")
             if offload_mode == "sequential":
                 self.pipeline.enable_sequential_cpu_offload()
@@ -224,7 +248,7 @@ class DiffusersImageToVideoGenerator:
             if negative_prompt:
                 hunyuan_kwargs["negative_prompt"] = negative_prompt
             output = self.pipeline(image=image, **hunyuan_kwargs)
-        elif self.family in {"wan_i2v", "cogvideox_i2v", "cosmos_v2w", "hunyuan_i2v", "skyreels_i2v"}:
+        elif self.family in {"wan_i2v", "cogvideox_i2v", "cosmos_v2w", "cosmos25", "hunyuan_i2v", "skyreels_i2v"}:
             # Hunyuan community 33ch variant may want true_cfg_scale; pass through if set.
             if self.config.get("true_cfg_scale") is not None:
                 call_kwargs["true_cfg_scale"] = float(self.config["true_cfg_scale"])
@@ -261,9 +285,23 @@ def resolve_model_config(config):
     return config
 
 
+class StaticVideoGenerator:
+    """No-motion baseline: repeats the conditioning frame. Scores the eval's floor and smoke-tests
+    the pipeline (scene restore, replay, prompts, metrics) without a video model."""
+
+    def __init__(self, config):
+        self.config = dict(config)
+
+    def generate(self, image, prompt, seed):
+        image = image.convert("RGB") if isinstance(image, Image.Image) else Image.fromarray(image).convert("RGB")
+        return [image.copy() for _ in range(int(self.config.get("num_frames", 49)))]
+
+
 def create_generator(config):
     config = resolve_model_config(config)
     backend = config.get("backend", "diffusers")
+    if backend == "static":
+        return StaticVideoGenerator(config)
     if backend == "diffusers":
         return DiffusersImageToVideoGenerator(config)
     if backend == "api":

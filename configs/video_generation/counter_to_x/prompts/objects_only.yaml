@@ -1,0 +1,21 @@
+# No robot in the text at all: only where the object starts, how it travels and where it ends. Tests whether
+# naming the robot is what makes models morph or animate the arm badly.
+meta:
+  prompt_variant: objects_only
+video_generation:
+  prompt:
+    prompt_template: >-
+      {task_description} The {distractor_description} stay exactly where they are. Fixed camera.
+    task_descriptions:
+      robocasa-PnPCounterToCab: >-
+        The {object_description} lifts off the kitchen counter, travels up into the open cabinet above it
+        and comes to rest on the cabinet shelf.
+      robocasa-PnPCounterToSink: >-
+        The {object_description} lifts off the kitchen counter, travels over the sink and comes to rest in
+        the bottom of the sink basin.
+      robocasa-PnPCounterToMicrowave: >-
+        The {object_description} lifts off the kitchen counter, travels into the open microwave and comes
+        to rest on the plate inside it.
+      robocasa-PnPCounterToStove: >-
+        The {object_description} lifts off the plate on the counter, travels to the stove and comes to rest
+        inside the pan on the burner.

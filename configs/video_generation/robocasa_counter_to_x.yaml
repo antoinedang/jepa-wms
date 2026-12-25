@@ -1,0 +1,59 @@
+# Shared base for RoboCasa counter-to-X pick-and-place video comparisons (explicit target fixture,
+# distractor objects on the counter). Per-task configs under counter_to_x/ set the task.
+# Data: official RoboCasa v0.1 human demos (50/task, raw states) under
+#   $JEPAWM_DSET/robocasa/single_stage/kitchen_pnp/<Task>/<date>/demo.hdf5
+# The raw files carry no images, so expert frames are re-rendered by replaying simulator states
+# through the same camera the planner uses (comparison.reference_source: replay).
+base_config: robocasa_pnp.yaml
+meta:
+  eval_episodes: 8
+
+task_specification:
+  task: robocasa-PnPCounterToSink # Overridden per task.
+  env:
+    robots: PandaMobile # Robot the v0.1 human demos were recorded with (state layout must match).
+    layout_id_scheme: v0.1 # Demo ep_meta numbers all ten kitchen layouts; translate to layout names.
+    gripper_types: PandaGripper # v0.1 demos use the stock Panda gripper; the fork's default is Robotiq85 (DROID).
+    subtask: null # Full demonstration; v0.1 demos have no reach/pick/place segment labels.
+    sample_subtask_slice: false
+
+model_kwargs:
+  data:
+    custom:
+      filter_first_episodes: 100
+      filter_tasks: [PnPCounterToSink] # Overridden per task.
+      custom_teleop_dset: false # Official RoboCasa layout, not the JEPA-WMs teleop file.
+
+video_generation:
+  prompt:
+    robot_description: a Panda robot arm on a mobile base in a kitchen, seen from a fixed camera mounted beside the arm
+    subtask: reach-pick-place
+    # Scene fields come from the meshes loaded in each episode (never from dataset labels):
+    #   {object_description} target object, {distractor_description} other objects in the scene.
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Other objects in the scene ({distractor_description}) are not touched and stay where they
+      are. Only the {object_description} moves, and only while the gripper holds it. The robot,
+      objects, counter, cabinets and appliances keep their shape; nothing teleports or morphs.
+    task_descriptions:
+      robocasa-PnPCounterToCab: >-
+        The robot reaches for the {object_description} on the counter, grasps it, lifts it,
+        carries it into the open cabinet above the counter, sets it down on the cabinet shelf,
+        releases it and pulls the gripper back out of the cabinet.
+      robocasa-PnPCounterToSink: >-
+        The robot reaches for the {object_description} on the counter, grasps it, lifts it,
+        carries it over the sink, lowers it into the sink basin, releases it and lifts the
+        gripper back out of the sink.
+      robocasa-PnPCounterToMicrowave: >-
+        The robot reaches for the {object_description} on the counter, grasps it, lifts it,
+        carries it into the open microwave, sets it down on the plate inside the microwave,
+        releases it and pulls the gripper back out.
+      robocasa-PnPCounterToStove: >-
+        The {object_description} sits on a plate on the counter. The robot grasps it, lifts it
+        off the plate, carries it to the pan on the stove, lowers it into the pan, releases it
+        and lifts the gripper away.
+
+comparison:
+  reference_source: replay # Render expert frames from demo states (raw demos have no images).
+  reference_frames: 64 # Evenly spaced replayed frames per demonstration.
+  unique_trajectories: true # Never sample the same demonstration twice in one run.
