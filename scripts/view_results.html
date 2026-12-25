@@ -51,7 +51,7 @@ async function load() {
   runs = await (await fetch("/api/runs")).json();
   runs.sort((a, b) => (a.goal_source === "expert" ? -1 : 0) - (b.goal_source === "expert" ? -1 : 0) || a.label.localeCompare(b.label) || b.run.localeCompare(a.run));
   const seen = new Set();
-  for (const r of runs) if (r.episodes.length >= 8 && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
+  for (const r of runs) if ((r.episodes.length >= 8 || r.calibration) && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
   render();
 }
 
@@ -80,6 +80,8 @@ function render() {
       const f = e.files;
       return `<div class="cell ${e.success ? "ok" : "fail"}">
         <div><span class="badge">${e.success ? "SUCCESS" : "fail"}</span> · ${esc(vis[j].label)} · end dist ${e.end_distance.toFixed(3)} · ${(e.seconds / 60).toFixed(0)} min</div>
+        ${f.calibration ? `<video src="${f.calibration}" controls loop muted preload="metadata"></video>
+          <div class="caption">robot | waypoint frame | planner cost to waypoint (black) and to other generated frames; bottom: closest generated frame</div>` : ""}
         ${f.three_way ? `<video src="${f.three_way}" controls loop muted preload="metadata"></video>` : ""}
         <div>${f.start ? `<img src="${f.start}" title="start frame">` : ""} ${f.goal ? `<img src="${f.goal}" title="goal frame the planner targeted">` : ""}</div>
         <div class="caption">left: start frame · right: goal frame the planner targeted</div>

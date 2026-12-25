@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import yaml
 
 EPISODE_FILES = {
+    "calibration": "calibration.mp4",
     "three_way": "side_by_side_with_path_following.mp4",
     "robot": "robot_path_following.mp4",
     "generated": "generated.mp4",
@@ -46,6 +47,12 @@ def scan(root):
         variant = (generation.get("meta") or {}).get("prompt_variant") or "default"
         model = run_dir.parent.name
         label = "expert goal" if goal_source == "expert" else f"{model} · {variant}"
+        goal = wrapper.get("generated_goal") or {}
+        calibration = bool(goal.get("log_frame_distances"))
+        if int(goal.get("look_ahead", -1)) >= 0:
+            label += f" · look-ahead {goal['look_ahead']}"
+        if calibration:
+            label += " · calibration"
         with metrics_path.open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         episodes = []
@@ -67,6 +74,7 @@ def scan(root):
             "id": f"{model}/{run_dir.name}",
             "label": label,
             "goal_source": goal_source,
+            "calibration": calibration,
             "variant": variant,
             "model": model,
             "run": run_dir.name,
