@@ -69,6 +69,11 @@ def _encode_obs(agent, obs, cfg):
     return agent.model.encode(current, act=False).unsqueeze(0)
 
 
+def _flat_visual_step(encoded):
+    visual = encoded["visual"] if not isinstance(encoded, torch.Tensor) else encoded
+    return visual[:, -1].reshape(-1)
+
+
 def _representation_distance_to_goal(agent, obs, cfg):
     """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
     if agent.objective is None:
@@ -237,6 +242,18 @@ class PlanEvaluator:
                 action = action.repeat_interleave(self.agent.model.action_skip, dim=0)
             if preprocessor is not None:
                 action = preprocessor.denormalize_actions(action)
+            deadzone = float(getattr(self, "gripper_deadzone", 0.0) or 0.0)
+            if deadzone > 0 and action.shape[-1] >= 7:
+                command = action[:, 6]
+                held = getattr(self, "_held_gripper", None)
+                small = command.abs() < deadzone
+                if held is None:
+                    command = torch.where(small, torch.zeros_like(command), command)
+                else:
+                    command = torch.where(small, torch.full_like(command, held), command)
+                action = action.clone()
+                action[:, 6] = command
+                self._held_gripper = float(command[-1].item())
             actions.append(action.detach().cpu())
             # env.step_multiple() returns consequences of action
             # but not initial obs, stored in ep_obs_proprio_td_list[-1]["visual"]
@@ -613,10 +630,39 @@ class PlanEvaluator:
         self.predicted_best_encs_over_iterations = []
 
         goal_trace = []
+        self.gripper_deadzone = float((goal_schedule.config if goal_schedule is not None else {}).get("gripper_deadzone", 0.0))
+        self._held_gripper = None
+        track_trajectory = bool(goal_schedule is not None and goal_schedule.config.get("track_trajectory"))
 
         def agent_actor(obs, steps_left, plan_vis_path=None):
             nonlocal goal_obs
-            if goal_schedule is not None and generated_goal_frames is not None:
+            if track_trajectory and generated_goal_frames is not None:
+                from evals.video_generation.goal_schedule import frame_at_step
+
+                step = int(env.elapsed_steps())
+                stride = int(agent.model.action_skip)
+                horizon = min(int(agent.planner.horizon), max(int(steps_left or 1), 1))
+                targets = []
+                for index_in_plan in range(1, horizon + 1):
+                    frame_index = frame_at_step(
+                        step + index_in_plan * stride,
+                        goal_schedule.config["video_fps"],
+                        goal_schedule.config["control_hz"],
+                        len(generated_goal_frames),
+                    )
+                    target_obs = _goal_obs_from_rgb_frame(init_obs, generated_goal_frames[frame_index], cfg)
+                    if target_obs["visual"].shape[0] > agent.model.tubelet_size_enc:
+                        target_obs["visual"] = target_obs["visual"][-agent.model.tubelet_size_enc :]
+                    targets.append(prepare_obs(agent.cfg.task_specification.obs, target_obs))
+                agent.set_trajectory(targets)
+                goal_schedule.goal_idx = frame_at_step(
+                    step,
+                    goal_schedule.config["video_fps"],
+                    goal_schedule.config["control_hz"],
+                    len(generated_goal_frames),
+                )
+                goal_trace.append({"step": step, "goal_idx": int(goal_schedule.goal_idx)})
+            elif goal_schedule is not None and generated_goal_frames is not None:
                 if goal_schedule.config["advance_when_close"] and goal_schedule.look_ahead >= 0:
                     distance = _representation_distance_to_goal(agent, obs, cfg)
                     if goal_schedule.maybe_advance(distance):

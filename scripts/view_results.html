@@ -28,13 +28,17 @@
   .caption { color: #888; font-size: 11px; }
   button { background: #2a2d33; color: #e6e6e6; border: 1px solid #444; border-radius: 4px; padding: 3px 9px; cursor: pointer; }
   label { margin-right: 12px; cursor: pointer; }
+  #tabs { display: flex; gap: 6px; margin: 8px 0 4px; flex-wrap: wrap; }
+  #tabs button { padding: 5px 12px; }
+  #tabs button.active { background: #3a6ea5; border-color: #5b8ec4; }
 </style>
 </head>
 <body>
 <header>
   <h1>Planning results</h1>
-  <div class="muted">Each video is expert demo | generated goal video | robot's actual attempt (for the expert arm the middle panel is the demo again).
+  <div class="muted">Each video is a 2×2 grid: expert demo, generated video, current target frame, robot. The gripper line is the command on that step and the measured finger opening.
     Paper reference (JEPA-WM, Robocasa Place, CEM L2, 32 eps × 3 seeds): <span class="ref">30.7% ± 8.0</span>.</div>
+  <div id="tabs"></div>
   <table class="summary" id="summary"></table>
   <div id="arms"></div>
   <div style="margin-top:6px"><button id="playAll">play all visible</button> <button id="pauseAll">pause all</button>
@@ -43,27 +47,51 @@
 </header>
 <main id="grid"></main>
 <script>
-let runs = [], shown = new Set();
+let runs = [], shown = new Set(), experiment = null;
+const ORDER = ["lockstep", "lookahead", "calibration", "paper_place", "smoke"];
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const $ = (id) => document.getElementById(id);
+
+function experiments() {
+  const seen = new Map();
+  for (const r of runs) if (!seen.has(r.experiment)) seen.set(r.experiment, r.experiment_title);
+  return ORDER.filter((k) => seen.has(k)).concat([...seen.keys()].filter((k) => !ORDER.includes(k)))
+    .map((k) => ({ key: k, title: seen.get(k), runs: runs.filter((r) => r.experiment === k) }));
+}
+
+function selectExperiment(key) {
+  experiment = key;
+  shown = new Set();
+  const seen = new Set();
+  const members = runs.filter((r) => r.experiment === key).sort((a, b) => b.run.localeCompare(a.run));
+  for (const r of members) if ((r.episodes.length >= 4 || r.calibration) && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
+  history.replaceState(null, "", "#" + key);
+  render();
+}
 
 async function load() {
   runs = await (await fetch("/api/runs")).json();
   runs.sort((a, b) => (a.goal_source === "expert" ? -1 : 0) - (b.goal_source === "expert" ? -1 : 0) || a.label.localeCompare(b.label) || b.run.localeCompare(a.run));
-  const seen = new Set();
-  for (const r of runs) if ((r.episodes.length >= 8 || r.calibration) && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
-  render();
+  const tabs = experiments();
+  const wanted = location.hash.slice(1);
+  selectExperiment(tabs.some((t) => t.key === wanted) ? wanted : tabs[0].key);
 }
 
 function render() {
-  const vis = runs.filter((r) => shown.has(r.id));
+  const tabs = experiments();
+  $("tabs").innerHTML = tabs.map((t) =>
+    `<button data-exp="${esc(t.key)}" class="${t.key === experiment ? "active" : ""}">${esc(t.title)} <span class="muted">${t.runs.length}</span></button>`).join("");
+  const pool = experiment === "lookahead"
+    ? runs.filter((r) => r.experiment === "lookahead" || (r.experiment === "paper_place" && (r.goal_source === "expert" || r.variant === "default")))
+    : runs.filter((r) => r.experiment === experiment);
+  const vis = pool.filter((r) => shown.has(r.id));
   $("summary").innerHTML = "<tr><th>arm</th><th>run</th><th>success</th><th></th><th>mean end dist</th></tr>" + vis.map((r) => {
     const n = r.episodes.length, rate = n ? r.successes / n : 0;
     const dist = n ? r.episodes.reduce((s, e) => s + e.end_distance, 0) / n : 0;
     return `<tr><td>${esc(r.label)}</td><td class="muted">${esc(r.run)}</td><td>${r.successes}/${n} (${(100 * rate).toFixed(0)}%)</td>
       <td><span class="bar" style="width:${rate * 160}px"></span></td><td>${dist.toFixed(3)}</td></tr>`;
   }).join("");
-  $("arms").innerHTML = "<span class='muted'>runs: </span>" + runs.map((r) =>
+  $("arms").innerHTML = "<span class='muted'>runs: </span>" + pool.map((r) =>
     `<label><input type="checkbox" data-run="${esc(r.id)}" ${shown.has(r.id) ? "checked" : ""}> ${esc(r.label)} <span class="muted">${esc(r.run.slice(4, 17))}, ${r.episodes.length} ep</span></label>`).join("");
 
   const maxEp = Math.max(0, ...vis.map((r) => r.episodes.length));
@@ -80,11 +108,7 @@ function render() {
       const f = e.files;
       return `<div class="cell ${e.success ? "ok" : "fail"}">
         <div><span class="badge">${e.success ? "SUCCESS" : "fail"}</span> · ${esc(vis[j].label)} · end dist ${e.end_distance.toFixed(3)} · ${(e.seconds / 60).toFixed(0)} min</div>
-        ${f.calibration ? `<video src="${f.calibration}" controls loop muted preload="metadata"></video>
-          <div class="caption">robot | waypoint frame | planner cost to waypoint (black) and to other generated frames; bottom: closest generated frame</div>` : ""}
-        ${f.three_way ? `<video src="${f.three_way}" controls loop muted preload="metadata"></video>` : ""}
-        <div>${f.start ? `<img src="${f.start}" title="start frame">` : ""} ${f.goal ? `<img src="${f.goal}" title="goal frame the planner targeted">` : ""}</div>
-        <div class="caption">left: start frame · right: goal frame the planner targeted</div>
+        ${(() => { const src = f.with_target || f.calibration || f.three_way; return src ? `<video src="${src}" controls loop muted preload="metadata"></video>` : ""; })()}
         ${showPrompt && e.prompt ? `<div class="prompt">${esc(e.prompt)}</div>` : ""}
       </div>`;
     }).join("");
@@ -93,6 +117,10 @@ function render() {
   $("grid").innerHTML = html || "<p class='muted'>No episodes to show.</p>";
 }
 
+document.addEventListener("click", (e) => {
+  const key = e.target.closest("#tabs button")?.dataset.exp;
+  if (key && key !== experiment) selectExperiment(key);
+});
 document.addEventListener("change", (e) => {
   const id = e.target.dataset.run;
   if (id) { e.target.checked ? shown.add(id) : shown.delete(id); }

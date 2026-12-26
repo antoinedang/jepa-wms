@@ -436,6 +436,29 @@ def compare_episode(
             )
         ]
         _save_video(three_way_frames, episode_dir / "side_by_side_with_path_following.mp4", fps)
+        # 2x2: expert, generated, current target frame, robot.
+        goal_trace = (path_result.get("generated_goal_schedule") or {}).get("goal_trace") or []
+        grid_frames = []
+        for step, path_frame in enumerate(path_frames):
+            goal = initial_goal_index
+            for entry in goal_trace:
+                if entry["step"] <= step:
+                    goal = entry["goal_idx"]
+            size = (path_frame.shape[1], path_frame.shape[0])
+            frac = 0 if len(path_frames) < 2 else step / (len(path_frames) - 1)
+            expert_panel = np.asarray(
+                Image.fromarray(reference[round(frac * (len(reference) - 1))]).resize(size)
+            )
+            generated_panel = np.asarray(
+                Image.fromarray(to_rgb_image(generated_native[round(frac * (len(generated_native) - 1))])).resize(size)
+            )
+            target = np.asarray(
+                Image.fromarray(to_rgb_image(generated_native[min(goal, len(generated_native) - 1)])).resize(size)
+            )
+            top = np.concatenate((expert_panel, generated_panel), axis=1)
+            bottom = np.concatenate((target, path_frame), axis=1)
+            grid_frames.append(np.concatenate((top, bottom), axis=0))
+        _save_video(grid_frames, episode_dir / "robot_with_target.mp4", fps)
 
         actions = np.asarray(path_result["actions"], dtype=np.float32)
         np.save(episode_dir / "path_actions.npy", actions)

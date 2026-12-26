@@ -11,7 +11,20 @@ DEFAULT_GENERATED_GOAL = {
     "close_threshold": 0.5,
     # Record the planner cost from every executed observation to every generated frame (calibration).
     "log_frame_distances": False,
+    # Match each predicted CEM state to the video frame at that future time.
+    "track_trajectory": False,
+    "video_fps": 16,
+    "control_hz": 20,
+    # Hold the previous gripper command when the planned command is smaller than this.
+    "gripper_deadzone": 0.0,
 }
+
+
+def frame_at_step(step, video_fps, control_hz, num_frames):
+    """Video frame that should be showing at this control step, in lockstep with the clip."""
+    if num_frames < 1:
+        raise ValueError("Video generation returned no frames")
+    return min(int(round(step * float(video_fps) / float(control_hz))), num_frames - 1)
 
 
 def resolve_generated_goal_config(raw: Mapping[str, Any] | None) -> dict:
@@ -26,6 +39,14 @@ def resolve_generated_goal_config(raw: Mapping[str, Any] | None) -> dict:
     config["advance_when_close"] = bool(config["advance_when_close"])
     config["close_threshold"] = float(config["close_threshold"])
     config["log_frame_distances"] = bool(config["log_frame_distances"])
+    config["track_trajectory"] = bool(config["track_trajectory"])
+    config["video_fps"] = float(config["video_fps"])
+    config["control_hz"] = float(config["control_hz"])
+    config["gripper_deadzone"] = float(config["gripper_deadzone"])
+    if config["video_fps"] <= 0 or config["control_hz"] <= 0:
+        raise ValueError("generated_goal.video_fps and control_hz must be positive")
+    if config["gripper_deadzone"] < 0:
+        raise ValueError("generated_goal.gripper_deadzone must be non-negative")
     if config["close_threshold"] < 0:
         raise ValueError("generated_goal.close_threshold must be non-negative")
     return config

@@ -152,6 +152,36 @@ class ReprTargetDistMPCObjective(BaseMPCObjective):
         return diff
 
 
+def _flat_visual(encodings):
+    visual = encodings["visual"] if isinstance(encodings, TensorDict) else encodings
+    if visual.ndim < 2:
+        raise ValueError(f"Expected at least [T, B, ...] encodings, got {tuple(visual.shape)}")
+    return visual.reshape(visual.shape[0], visual.shape[1], -1)
+
+
+class TrajectoryDistMPCObjective(BaseMPCObjective):
+    """Match each predicted step to a frame of a target trajectory.
+
+    target_enc is (T, 1, ...) from encoding the video frames at the predicted times.
+    """
+
+    def __init__(self, cfg, target_enc, **kwargs):
+        self.cfg = cfg
+        self.target_enc = target_enc
+
+    def __call__(self, encodings, actions, keepdims=False):
+        predicted = _flat_visual(encodings)
+        target = _flat_visual(self.target_enc)
+        steps = min(predicted.shape[0], target.shape[0])
+        predicted = predicted[-steps:]
+        target = target[:steps]
+        squared = (predicted - target).pow(2)
+        loss = squared.mean(dim=-1)
+        if keepdims:
+            return loss
+        return loss.mean(dim=0)
+
+
 class ReprTargetDistL1MPCObjective(BaseMPCObjective):
     """Objective to minimize L1 distance to the target representation."""
 

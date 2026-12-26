@@ -85,6 +85,10 @@ def test_resolve_generated_goal_defaults():
         "advance_when_close": False,
         "close_threshold": 0.5,
         "log_frame_distances": False,
+        "track_trajectory": False,
+        "video_fps": 16,
+        "control_hz": 20,
+        "gripper_deadzone": 0.0,
     }
 
 

@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import yaml
 
 EPISODE_FILES = {
+    "with_target": "robot_with_target.mp4",
     "calibration": "calibration.mp4",
     "three_way": "side_by_side_with_path_following.mp4",
     "robot": "robot_path_following.mp4",
@@ -37,6 +38,19 @@ def _url(path):
     return f"/file?path={quote(str(path))}"
 
 
+def experiment_of(calibration, look_ahead, episodes, goal_source, variant, track_trajectory=False):
+    """Group a run into the experiment it belongs to, for the viewer's tabs."""
+    if calibration:
+        return "calibration", "Threshold calibration"
+    if track_trajectory:
+        return "lockstep", "Lockstep tracking"
+    if look_ahead >= 0:
+        return "lookahead", "Look-ahead ablation"
+    if episodes < 8 and goal_source != "expert":
+        return "smoke", "Earlier smokes"
+    return "paper_place", "Paper place (last frame)"
+
+
 def scan(root):
     runs = []
     for metrics_path in sorted(Path(root).glob("*/run_*/path_metrics.csv")):
@@ -49,10 +63,13 @@ def scan(root):
         label = "expert goal" if goal_source == "expert" else f"{model} · {variant}"
         goal = wrapper.get("generated_goal") or {}
         calibration = bool(goal.get("log_frame_distances"))
-        if int(goal.get("look_ahead", -1)) >= 0:
-            label += f" · look-ahead {goal['look_ahead']}"
+        look_ahead = int(goal.get("look_ahead", -1))
+        if look_ahead >= 0:
+            label += f" · look-ahead {look_ahead}"
         if calibration:
             label += " · calibration"
+        if goal.get("track_trajectory"):
+            label += " · lockstep"
         with metrics_path.open(encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
         episodes = []
@@ -75,6 +92,8 @@ def scan(root):
             "label": label,
             "goal_source": goal_source,
             "calibration": calibration,
+            "look_ahead": look_ahead,
+            "experiment": None,  # filled after episodes are counted
             "variant": variant,
             "model": model,
             "run": run_dir.name,
@@ -82,6 +101,11 @@ def scan(root):
             "episodes": episodes,
             "successes": sum(e["success"] for e in episodes),
         })
+        key, title = experiment_of(
+            calibration, look_ahead, len(episodes), goal_source, variant, bool(goal.get("track_trajectory"))
+        )
+        runs[-1]["experiment"] = key
+        runs[-1]["experiment_title"] = title
     return runs
 
 
