@@ -24,6 +24,7 @@ from evals.video_generation_compare.comparison import (
     model_output_name,
     run_episodes,
     to_rgb_image,
+    _sample_robocasa_trajectory,
 )
 from evals.video_generation_compare.eval import _initialize_lpips, _save_results
 from evals.video_generation_compare.metrics import create_vjepa2_embedding_metric
@@ -180,6 +181,9 @@ def main(args_eval, resume_preempt=False):
     generation_cfg.meta.eval_episodes = int(
         wrapper_meta.get("eval_episodes", generation_cfg.meta.get("eval_episodes", 1))
     )
+    start_episode = int(wrapper_meta.get("eval_start_episode", 0))
+    if start_episode < 0:
+        raise ValueError(f"meta.eval_start_episode must be >= 0, got {start_episode}")
     generation_cfg.task_specification.goal_source = "dset"
     generation_cfg.task_specification.multitask = False
     # Decode-each-iteration is visualization-only and expensive; keep off for paper / look-ahead evals.
@@ -314,6 +318,15 @@ def main(args_eval, resume_preempt=False):
         }
 
     num_episodes = int(generation_cfg.meta.eval_episodes)
+    sample_slice = bool(generation_cfg.task_specification.env.get("sample_subtask_slice", True))
+    env_subtask = generation_cfg.task_specification.env.get("subtask")
+    for _ in range(start_episode):
+        _sample_robocasa_trajectory(
+            generation_dataset,
+            rng,
+            env_subtask if sample_slice else None,
+            int(generation_cfg.comparison.get("sample_attempts", 100)),
+        )
 
     def run_episode(episode):
         current["episode"] = episode
@@ -338,7 +351,7 @@ def main(args_eval, resume_preempt=False):
         log.info(
             "Episode %d/%d trajectory=%d path_success=%s path_end_distance=%.4f cache_hit=%s",
             episode + 1,
-            num_episodes,
+            start_episode + num_episodes,
             episode_result["trajectory_index"],
             bool(episode_result["path_following_success"]),
             episode_result["path_following_end_distance"],
@@ -359,6 +372,7 @@ def main(args_eval, resume_preempt=False):
             save_progress=save_progress,
             continue_on_error=bool(generation_cfg.comparison.get("continue_on_error", True)),
             max_consecutive_failures=int(generation_cfg.comparison.get("max_consecutive_failures", 3)),
+            start_episode=start_episode,
         )
     finally:
         for env in (generation_env, planning_env):

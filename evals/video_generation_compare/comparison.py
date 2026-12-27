@@ -95,6 +95,7 @@ def run_episodes(
     save_progress,
     continue_on_error=True,
     max_consecutive_failures=3,
+    start_episode=0,
 ):
     """Run episodes, persisting progress after each one.
 
@@ -109,7 +110,9 @@ def run_episodes(
     logger = logging.getLogger(__name__)
     results, failures = [], []
     consecutive = 0
-    for episode in range(int(num_episodes)):
+    first_episode = int(start_episode)
+    episode_count = int(num_episodes)
+    for episode in range(first_episode, first_episode + episode_count):
         try:
             result = run_episode(episode)
         except Exception as error:
@@ -121,7 +124,12 @@ def run_episodes(
             episode_dir.mkdir(parents=True, exist_ok=True)
             (episode_dir / "error.txt").write_text(trace)
             failures.append({"episode": episode, "error": f"{type(error).__name__}: {error}"})
-            logger.error("Episode %d/%d FAILED (%s); continuing", episode + 1, num_episodes, error)
+            logger.error(
+                "Episode %d/%d FAILED (%s); continuing",
+                episode + 1,
+                first_episode + episode_count,
+                error,
+            )
             logger.error("%s", trace)
             _empty_cuda_cache()
         else:
@@ -436,14 +444,9 @@ def compare_episode(
             )
         ]
         _save_video(three_way_frames, episode_dir / "side_by_side_with_path_following.mp4", fps)
-        # 2x2: expert, generated, current target frame, robot.
-        goal_trace = (path_result.get("generated_goal_schedule") or {}).get("goal_trace") or []
+        # Expert, generated, and robot side by side.
         grid_frames = []
         for step, path_frame in enumerate(path_frames):
-            goal = initial_goal_index
-            for entry in goal_trace:
-                if entry["step"] <= step:
-                    goal = entry["goal_idx"]
             size = (path_frame.shape[1], path_frame.shape[0])
             frac = 0 if len(path_frames) < 2 else step / (len(path_frames) - 1)
             expert_panel = np.asarray(
@@ -452,12 +455,7 @@ def compare_episode(
             generated_panel = np.asarray(
                 Image.fromarray(to_rgb_image(generated_native[round(frac * (len(generated_native) - 1))])).resize(size)
             )
-            target = np.asarray(
-                Image.fromarray(to_rgb_image(generated_native[min(goal, len(generated_native) - 1)])).resize(size)
-            )
-            top = np.concatenate((expert_panel, generated_panel), axis=1)
-            bottom = np.concatenate((target, path_frame), axis=1)
-            grid_frames.append(np.concatenate((top, bottom), axis=0))
+            grid_frames.append(np.concatenate((expert_panel, generated_panel, path_frame), axis=1))
         _save_video(grid_frames, episode_dir / "robot_with_target.mp4", fps)
 
         actions = np.asarray(path_result["actions"], dtype=np.float32)

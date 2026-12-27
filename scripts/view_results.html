@@ -97,10 +97,10 @@ function render() {
   $("arms").innerHTML = "<span class='muted'>runs: </span>" + pool.map((r) =>
     `<label><input type="checkbox" data-run="${esc(r.id)}" ${shown.has(r.id) ? "checked" : ""}> ${esc(r.label)} <span class="muted">${esc(r.run.slice(4, 17))}, ${r.episodes.length} ep</span></label>`).join("");
 
-  const maxEp = Math.max(0, ...vis.map((r) => r.episodes.length));
+  const episodeIds = [...new Set(vis.flatMap((r) => r.episodes.map((e) => e.episode)))].sort((a, b) => a - b);
   const showPrompt = $("showPrompt").checked, onlyDiff = $("onlyDiff").checked;
   let html = "";
-  for (let i = 0; i < maxEp; i++) {
+  for (const i of episodeIds) {
     const eps = vis.map((r) => r.episodes.find((e) => e.episode === i));
     const outcomes = new Set(eps.filter(Boolean).map((e) => e.success));
     if (onlyDiff && outcomes.size < 2) continue;
