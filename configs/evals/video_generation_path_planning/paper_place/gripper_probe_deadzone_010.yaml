@@ -1,0 +1,18 @@
+# Lockstep episode 2 only: trajectory 7, boxed food. Gripper deadzone 0.1.
+# The robot still executes the actions CEM chose. The probe only decodes the chosen plan
+# and the same plan with the gripper sign flipped.
+base_config: ../robocasa_pnp_runpod.yaml
+generation_overlays:
+  - configs/video_generation/pnp_counter_top/prompts/default.yaml
+generated_goal:
+  look_ahead: -1
+  advance_when_close: false
+  track_trajectory: true
+  video_fps: 16
+  control_hz: 20
+  gripper_deadzone: 0.1
+  gripper_probe: true
+meta:
+  seed: 1
+  eval_start_episode: 1
+  eval_episodes: 1
