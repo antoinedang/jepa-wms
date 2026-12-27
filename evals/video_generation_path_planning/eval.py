@@ -252,6 +252,11 @@ def main(args_eval, resume_preempt=False):
             initial_state = initial_state.detach().cpu().numpy()
         frames = generated_frames if generated_frames is not None else [generated_goal_frame]
         goal_cfg = resolve_generated_goal_config(generated_goal_config)
+        evaluator.probe_dir = (
+            Path(output_dir) / f"episode_{current['episode']:04d}" / "gripper_probe"
+            if goal_cfg.get("gripper_probe")
+            else None
+        )
         path_start = time.perf_counter()
         rollout = evaluator.eval(
             planning_cfg,

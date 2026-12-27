@@ -193,6 +193,7 @@ class GC_Agent:
         elif self.cfg.task_specification.obs == "rgb_state":
             obs = obs.to(self.device, non_blocking=True).unsqueeze(0)
         z = self.model.encode(obs, act=True)
+        self.last_plan_z = z
         a = self.plan(
             z,
             steps_left=steps_left,

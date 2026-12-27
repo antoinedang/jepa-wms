@@ -5,7 +5,9 @@
 # LICENSE file in the root directory of this source tree.
 #
 
+import json
 import os
+from pathlib import Path
 from time import time
 
 import numpy as np
@@ -97,6 +99,52 @@ def _frame_distance_matrix(agent, cfg, init_obs, episode_obses, frames):
         agent.set_goal(prepare_obs(agent.cfg.task_specification.obs, goal_obs))
         columns.append([float(agent.objective(enc, None, keepdims=False).reshape(-1)[0].item()) for enc in encodings])
     return [list(row) for row in zip(*columns)]
+
+
+def _save_gripper_probe(evaluator, agent, cfg, obs, step):
+    """Decode the chosen plan, and the same plan with only the gripper sign flipped.
+
+    The robot still executes the chosen actions. The flipped rollout is diagnostic only.
+    """
+    probe_dir = getattr(evaluator, "probe_dir", None)
+    full_actions = getattr(agent.planner, "last_full_actions", None)
+    z = getattr(agent, "last_plan_z", None)
+    if probe_dir is None or full_actions is None or z is None:
+        raise RuntimeError("Gripper probe is missing the planning directory, chosen actions, or current latent")
+    if full_actions.ndim == 2:
+        chosen = full_actions.unsqueeze(1)
+    elif full_actions.ndim == 3:
+        chosen = full_actions
+    else:
+        raise RuntimeError(f"Unexpected planned action shape {tuple(full_actions.shape)}")
+    if chosen.shape[-1] < 7:
+        raise RuntimeError(f"Gripper probe expected action dim >= 7, got {chosen.shape[-1]}")
+    probe_dir = Path(probe_dir)
+    step_dir = probe_dir / f"step_{int(step):02d}"
+    step_dir.mkdir(parents=True, exist_ok=True)
+    flipped = chosen.clone()
+    flipped[..., 6] = -flipped[..., 6]
+    horizon = chosen.shape[0]
+    for name, actions in (("chosen", chosen), ("flipped", flipped)):
+        predicted = agent.model.unroll(z, act_suffix=actions)
+        decoded = agent.model.decode_unroll(predicted)
+        if decoded is None:
+            raise RuntimeError("Gripper probe could not decode predicted latents")
+        frames = np.asarray(decoded)[-horizon:]
+        if len(frames) != horizon:
+            raise RuntimeError(f"Gripper probe decoded {len(frames)} frames, expected {horizon}")
+        for index, frame in enumerate(frames):
+            Image.fromarray(np.asarray(frame).astype(np.uint8)).save(step_dir / f"{name}_{index}.png")
+    (step_dir / "gripper.json").write_text(
+        json.dumps(
+            {
+                "step": int(step),
+                "chosen_gripper": [float(v) for v in chosen[:, 0, 6].detach().cpu()],
+                "flipped_gripper": [float(v) for v in flipped[:, 0, 6].detach().cpu()],
+            }
+        )
+    )
+    log.info("Saved gripper probe at step %d under %s", int(step), step_dir)
 
 
 class PlanEvaluator:
@@ -690,6 +738,8 @@ class PlanEvaluator:
             self.prev_elite_losses_std.append(agent._prev_elite_losses_std)
             self.prev_pred_frames_over_iterations.append(agent._prev_pred_frames_over_iterations)
             self.predicted_best_encs_over_iterations.append(agent._predicted_best_encs_over_iterations)
+            if goal_schedule is not None and goal_schedule.config.get("gripper_probe"):
+                _save_gripper_probe(self, agent, cfg, obs, env.elapsed_steps())
             return act
 
         episode_obses, ep_reward, planned_actions, infos, success, state_dist = self.unroll_agent(

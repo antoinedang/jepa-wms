@@ -17,6 +17,8 @@ DEFAULT_GENERATED_GOAL = {
     "control_hz": 20,
     # Hold the previous gripper command when the planned command is smaller than this.
     "gripper_deadzone": 0.0,
+    # Decode the chosen plan, and the same plan with the gripper sign flipped. Does not change actions.
+    "gripper_probe": False,
 }
 
 
@@ -47,6 +49,7 @@ def resolve_generated_goal_config(raw: Mapping[str, Any] | None) -> dict:
         raise ValueError("generated_goal.video_fps and control_hz must be positive")
     if config["gripper_deadzone"] < 0:
         raise ValueError("generated_goal.gripper_deadzone must be non-negative")
+    config["gripper_probe"] = bool(config["gripper_probe"])
     if config["close_threshold"] < 0:
         raise ValueError("generated_goal.close_threshold must be non-negative")
     return config

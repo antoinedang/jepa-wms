@@ -21,6 +21,9 @@
   .cell.fail { border-color: #8a3a3a; }
   .cell video { width: 100%; display: block; background: #000; }
   .cell img { width: 48%; }
+  .probe { margin-top: 8px; }
+  .strip { display: flex; gap: 4px; margin: 2px 0 6px; }
+  .strip img { width: 32%; }
   .badge { font-weight: 600; }
   .ok .badge { color: #5fd08b; }
   .fail .badge { color: #e07070; }
@@ -36,7 +39,7 @@
 <body>
 <header>
   <h1>Planning results</h1>
-  <div class="muted">Each video is a 2×2 grid: expert demo, generated video, current target frame, robot. The gripper line is the command on that step and the measured finger opening.
+  <div class="muted">Each video is expert demo, generated video, and the robot. The gripper line is the command on that step and the measured finger opening.
     Paper reference (JEPA-WM, Robocasa Place, CEM L2, 32 eps × 3 seeds): <span class="ref">30.7% ± 8.0</span>.</div>
   <div id="tabs"></div>
   <table class="summary" id="summary"></table>
@@ -48,7 +51,7 @@
 <main id="grid"></main>
 <script>
 let runs = [], shown = new Set(), experiment = null;
-const ORDER = ["lockstep", "lookahead", "calibration", "paper_place", "smoke"];
+const ORDER = ["gripper_probe", "lockstep", "lookahead", "calibration", "paper_place", "smoke"];
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const $ = (id) => document.getElementById(id);
 
@@ -64,7 +67,7 @@ function selectExperiment(key) {
   shown = new Set();
   const seen = new Set();
   const members = runs.filter((r) => r.experiment === key).sort((a, b) => b.run.localeCompare(a.run));
-  for (const r of members) if ((r.episodes.length >= 4 || r.calibration) && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
+  for (const r of members) if ((r.episodes.length >= 4 || r.calibration || r.experiment === "gripper_probe") && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
   history.replaceState(null, "", "#" + key);
   render();
 }
@@ -109,6 +112,9 @@ function render() {
       return `<div class="cell ${e.success ? "ok" : "fail"}">
         <div><span class="badge">${e.success ? "SUCCESS" : "fail"}</span> · ${esc(vis[j].label)} · end dist ${e.end_distance.toFixed(3)} · ${(e.seconds / 60).toFixed(0)} min</div>
         ${(() => { const src = f.with_target || f.calibration || f.three_way; return src ? `<video src="${src}" controls loop muted preload="metadata"></video>` : ""; })()}
+        ${(e.probe || []).map((p) => `<div class="probe"><div>plan at step ${esc(p.step)} · chosen gripper ${(p.chosen_gripper || []).map((v) => v.toFixed(2)).join(", ")} · flipped ${(p.flipped_gripper || []).map((v) => v.toFixed(2)).join(", ")}</div>
+          <div class="muted">chosen plan</div><div class="strip">${p.chosen.map((u) => `<img src="${u}">`).join("")}</div>
+          <div class="muted">same arm actions, gripper sign flipped</div><div class="strip">${p.flipped.map((u) => `<img src="${u}">`).join("")}</div></div>`).join("")}
         ${showPrompt && e.prompt ? `<div class="prompt">${esc(e.prompt)}</div>` : ""}
       </div>`;
     }).join("");

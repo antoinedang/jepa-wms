@@ -89,6 +89,7 @@ def test_resolve_generated_goal_defaults():
         "video_fps": 16,
         "control_hz": 20,
         "gripper_deadzone": 0.0,
+        "gripper_probe": False,
     }
 
 

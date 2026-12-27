@@ -35,13 +35,16 @@ def _yaml(path):
 
 
 def _url(path):
-    return f"/file?path={quote(str(path))}"
+    stamp = int(path.stat().st_mtime) if path.exists() else 0
+    return f"/file?path={quote(str(path))}&t={stamp}"
 
 
-def experiment_of(calibration, look_ahead, episodes, goal_source, variant, track_trajectory=False):
+def experiment_of(calibration, look_ahead, episodes, goal_source, variant, track_trajectory=False, goal_probe=False):
     """Group a run into the experiment it belongs to, for the viewer's tabs."""
     if calibration:
         return "calibration", "Threshold calibration"
+    if goal_probe:
+        return "gripper_probe", "Gripper probe"
     if track_trajectory:
         return "lockstep", "Lockstep tracking"
     if look_ahead >= 0:
@@ -49,6 +52,22 @@ def experiment_of(calibration, look_ahead, episodes, goal_source, variant, track
     if episodes < 8 and goal_source != "expert":
         return "smoke", "Earlier smokes"
     return "paper_place", "Paper place (last frame)"
+
+
+def _probe(probe_dir):
+    if not probe_dir.is_dir():
+        return []
+    steps = []
+    for step_dir in sorted(probe_dir.glob("step_*")):
+        meta = json.loads((step_dir / "gripper.json").read_text(encoding="utf-8")) if (step_dir / "gripper.json").exists() else {}
+        steps.append({
+            "step": meta.get("step", step_dir.name),
+            "chosen_gripper": meta.get("chosen_gripper"),
+            "flipped_gripper": meta.get("flipped_gripper"),
+            "chosen": [_url(step_dir / f"chosen_{i}.png") for i in range(3) if (step_dir / f"chosen_{i}.png").exists()],
+            "flipped": [_url(step_dir / f"flipped_{i}.png") for i in range(3) if (step_dir / f"flipped_{i}.png").exists()],
+        })
+    return steps
 
 
 def scan(root):
@@ -86,6 +105,7 @@ def scan(root):
                 "object": meta.get("object_category"),
                 "prompt": meta.get("prompt") if goal_source != "expert" else None,
                 "files": {k: _url(ep_dir / v) for k, v in EPISODE_FILES.items() if (ep_dir / v).exists()},
+                "probe": _probe(ep_dir / "gripper_probe"),
             })
         runs.append({
             "id": f"{model}/{run_dir.name}",
@@ -102,7 +122,13 @@ def scan(root):
             "successes": sum(e["success"] for e in episodes),
         })
         key, title = experiment_of(
-            calibration, look_ahead, len(episodes), goal_source, variant, bool(goal.get("track_trajectory"))
+            calibration,
+            look_ahead,
+            len(episodes),
+            goal_source,
+            variant,
+            bool(goal.get("track_trajectory")),
+            bool(goal.get("gripper_probe")),
         )
         runs[-1]["experiment"] = key
         runs[-1]["experiment_title"] = title
