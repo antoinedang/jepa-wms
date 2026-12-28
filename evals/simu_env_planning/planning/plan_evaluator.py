@@ -290,18 +290,6 @@ class PlanEvaluator:
                 action = action.repeat_interleave(self.agent.model.action_skip, dim=0)
             if preprocessor is not None:
                 action = preprocessor.denormalize_actions(action)
-            deadzone = float(getattr(self, "gripper_deadzone", 0.0) or 0.0)
-            if deadzone > 0 and action.shape[-1] >= 7:
-                command = action[:, 6]
-                held = getattr(self, "_held_gripper", None)
-                small = command.abs() < deadzone
-                if held is None:
-                    command = torch.where(small, torch.zeros_like(command), command)
-                else:
-                    command = torch.where(small, torch.full_like(command, held), command)
-                action = action.clone()
-                action[:, 6] = command
-                self._held_gripper = float(command[-1].item())
             actions.append(action.detach().cpu())
             # env.step_multiple() returns consequences of action
             # but not initial obs, stored in ep_obs_proprio_td_list[-1]["visual"]
@@ -678,8 +666,6 @@ class PlanEvaluator:
         self.predicted_best_encs_over_iterations = []
 
         goal_trace = []
-        self.gripper_deadzone = float((goal_schedule.config if goal_schedule is not None else {}).get("gripper_deadzone", 0.0))
-        self._held_gripper = None
         track_trajectory = bool(goal_schedule is not None and goal_schedule.config.get("track_trajectory"))
 
         def agent_actor(obs, steps_left, plan_vis_path=None):

@@ -28,6 +28,19 @@ os.environ["PYOPENGL_PLATFORM"] = "egl"
 
 RCASA_CONTROLLER_INPUT_LIMS = np.array([1.0, -1])
 RCASA_CONTROLLER_OUTPUT_LIMS = np.array([0.05, 0.05, 0.05, 0.5, 0.5, 0.5, 1.0])
+# Pad distance of this Robotiq model, sampled on the closing stroke.
+GRIPPER_JOINT_SAMPLES = np.array([0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60])
+GRIPPER_WIDTH_SAMPLES = np.array(
+    [0.08736, 0.07979, 0.07217, 0.06453, 0.05687, 0.04923, 0.04162, 0.03405, 0.02656, 0.01915, 0.01184, 0.00466, 0.00238]
+)
+GRIPPER_MAX_WIDTH = float(GRIPPER_WIDTH_SAMPLES[0])
+GRIPPER_MIN_WIDTH = float(GRIPPER_WIDTH_SAMPLES[-1])
+
+
+def width_to_joint(width):
+    """Map a fingerpad width back to the closing joint angle."""
+    width = float(np.clip(width, GRIPPER_MIN_WIDTH, GRIPPER_MAX_WIDTH))
+    return float(np.interp(width, GRIPPER_WIDTH_SAMPLES[::-1], GRIPPER_JOINT_SAMPLES[::-1]))
 # RoboCasa v0.1 demos number all ten kitchen layouts; the fork's LayoutType drops the small ones and renumbers.
 V01_LAYOUT_NAMES = [
     "one_wall_small",
@@ -75,6 +88,12 @@ class RoboCasaWrapper(gym.Wrapper):
             low=np.full(self.action_dim, -1.0), high=np.full(self.action_dim, 1.0), dtype=np.float32
         )
         self.reach_threshold = cfg.task_specification.env.get("reach_threshold", 0.2)
+        planner = getattr(cfg, "planner", None)
+        repeat_actskip = bool(getattr(planner, "repeat_actskip", False))
+        frameskip = int(getattr(cfg, "frameskip", 1) or 1)
+        self._gripper_hold_steps = frameskip if repeat_actskip else 1
+        self._gripper_target = None
+        self._gripper_hold_left = 0
         self.place_threshold = cfg.task_specification.env.get("place_threshold", 0.15)
         logger.info(f"Set {self.reach_threshold=} and {self.place_threshold=}")
         if self.custom_task:
@@ -95,6 +114,43 @@ class RoboCasaWrapper(gym.Wrapper):
         # Convert to Euler angles (xyz order, radians)
         eef_euler = R.from_quat(eef_quat_xyzw).as_euler("xyz", degrees=False)
         return eef_euler  # shape (3,)
+
+    def _finger_qpos(self):
+        robot = self.env.robots[0]
+        indexes = robot._ref_gripper_joint_pos_indexes["right"]
+        return np.asarray(self.env.sim.data.qpos[indexes], dtype=float)
+
+    def _fingerpad_width(self):
+        names = self.env.sim.model.geom_names
+        left = next(name for name in names if name.endswith("left_fingerpad_collision"))
+        right = next(name for name in names if name.endswith("right_fingerpad_collision"))
+        left_pos = self.env.sim.data.get_geom_xpos(left)
+        right_pos = self.env.sim.data.get_geom_xpos(right)
+        return float(np.linalg.norm(left_pos - right_pos))
+
+    def _track_gripper_target(self, action):
+        """Turn a closedness delta into a width target, then hold that target.
+
+        A command of -0.2 opens the gripper by 20% of its maximum width.
+        The same planned command is repeated for several controller steps, so
+        the target is set once and the later steps only correct the remaining error.
+        """
+        tracked = np.array(action, dtype=float, copy=True)
+        stroke = 0.8
+        qpos = self._finger_qpos()
+        if self._gripper_target is None or self._gripper_hold_left <= 0:
+            command = float(np.clip(tracked[6], -1.0, 1.0))
+            target_width = np.clip(
+                self._fingerpad_width() - command * GRIPPER_MAX_WIDTH,
+                GRIPPER_MIN_WIDTH,
+                GRIPPER_MAX_WIDTH,
+            )
+            target_q = width_to_joint(target_width)
+            self._gripper_target = np.array([target_q, target_q])
+            self._gripper_hold_left = self._gripper_hold_steps
+        tracked[6] = float(np.clip(np.mean(self._gripper_target - qpos) / stroke, -1.0, 1.0))
+        self._gripper_hold_left -= 1
+        return tracked
 
     def gripper_2d_to_1d(self, gripper_qpos):
         """
@@ -189,6 +245,8 @@ class RoboCasaWrapper(gym.Wrapper):
         Reset the environment and return the initial observation.
         """
         info = self.env.reset()
+        self._gripper_target = None
+        self._gripper_hold_left = 0
         return self.get_obs_proprio_succ_from_info(info)
 
     def step(self, action):
@@ -206,6 +264,7 @@ class RoboCasaWrapper(gym.Wrapper):
         scaled_action = full_action.copy()
         if self.rescale_act_droid_to_rcasa:
             scaled_action[:7] = full_action[:7] * RCASA_CONTROLLER_INPUT_LIMS[0] / RCASA_CONTROLLER_OUTPUT_LIMS
+        scaled_action = self._track_gripper_target(scaled_action)
 
         info, reward, done, _ = self.env.step(scaled_action)
         obs, info = self.get_obs_proprio_succ_from_info(info)
@@ -354,6 +413,8 @@ class RoboCasaWrapper(gym.Wrapper):
             logger.info("Opening live RoboCasa camera window with camera %s", self.camera_name)
             self.render()
 
+        self._gripper_target = None
+        self._gripper_hold_left = 0
         logger.info(f"robocasa env.prepare() took {time.time() - prep_start_time:.2f} seconds")
         return obs, info
 
