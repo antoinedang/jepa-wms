@@ -1,4 +1,4 @@
-"""Write robot_with_target.mp4 as a 2x2 grid: expert demo, generated video, current target frame, robot.
+"""Write robot_with_target.mp4: expert demo, generated video, and the robot, side by side.
 
     python scripts/render_target_video.py <video_generation_eval dir or one run dir>
 
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import imageio.v2 as imageio
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 
 def _frames(path):
@@ -28,21 +28,25 @@ def _goal_at(schedule, step, default):
     return goal
 
 
+def _font(size):
+    for path in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/mnt/c/Windows/Fonts/arialbd.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ):
+        if Path(path).exists():
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
 def _gripper_label(episode_dir, meta, step):
-    """Command sent on this step and the measured finger opening afterwards. Sign only: + closes, - opens."""
+    """Planned gripper command for this controller step. + closes, - opens."""
     actions_path = episode_dir / "path_actions.npy"
     if step < 1 or not actions_path.exists():
         return ""
-    import numpy as np
-
     command = float(np.load(actions_path)[step - 1, 6])
-    trace = meta.get("step_trace") or []
-    opening = ""
-    if step - 1 < len(trace):
-        proprio = np.asarray(trace[step - 1]["proprio"]).reshape(-1)
-        opening = f"  fingers {float(proprio[-1]):+.3f}"
-    direction = "close" if command > 0 else "open"
-    return f"gripper cmd {command:+.2f} ({direction}){opening}"
+    direction = "close" if command > 0 else "open" if command < 0 else "hold"
+    return f"cmd {command:+.2f} {direction}"
 
 
 def render_episode(episode_dir):
@@ -67,25 +71,20 @@ def render_episode(episode_dir):
 
     out = []
     for step, frame in enumerate(robot):
-        if known and generated:
-            goal = _goal_at(schedule, step, meta.get("initial_goal_frame_index", len(generated) - 1))
-            target = np.asarray(Image.fromarray(generated[min(goal, len(generated) - 1)]).resize((width, height)))
-            label = f"target frame {goal}"
-        else:
-            target = np.zeros((height, width, 3), dtype=np.uint8)
-            label = "target not recorded"
-        top = np.concatenate([panel(expert, step, len(robot)), panel(generated, step, len(robot))], axis=1)
-        bottom = np.concatenate([target, frame], axis=1)
-        image = Image.fromarray(np.concatenate([top, bottom], axis=0))
+        image = Image.fromarray(
+            np.concatenate([panel(expert, step, len(robot)), panel(generated, step, len(robot)), frame], axis=1)
+        )
         draw = ImageDraw.Draw(image)
-        label_kw = {"fill": (0, 0, 0), "stroke_width": 2, "stroke_fill": (255, 255, 255)}
+        font = _font(16)
+        grip_font = _font(16)
+        label_kw = {"fill": (0, 0, 0), "stroke_width": 2, "stroke_fill": (255, 255, 255), "font": font}
         draw.text((6, 6), "expert", **label_kw)
         draw.text((width + 6, 6), "generated", **label_kw)
-        draw.text((6, height + 6), label, **label_kw)
-        draw.text((width + 6, height + 6), f"robot step {step}", **label_kw)
+        draw.text((2 * width + 6, 6), f"robot step {step}", **label_kw)
         grip = _gripper_label(episode_dir, meta, step)
         if grip:
-            draw.text((width + 6, height + height - 16), grip, **label_kw)
+            draw.rectangle((2 * width + 4, 28, 2 * width + 168, 50), fill=(255, 255, 255))
+            draw.text((2 * width + 8, 30), grip, fill=(0, 0, 0), font=grip_font)
         out.append(np.asarray(image))
     dest = episode_dir / "robot_with_target.mp4"
     imageio.mimwrite(dest, out, fps=8, macro_block_size=1)

@@ -132,6 +132,10 @@ def scan(root):
         )
         runs[-1]["experiment"] = key
         runs[-1]["experiment_title"] = title
+        runs[-1]["latest"] = False
+    if runs:
+        newest = max(runs, key=lambda run: run["run"])
+        newest["latest"] = True
     return runs
 
 

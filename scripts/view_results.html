@@ -39,7 +39,7 @@
 <body>
 <header>
   <h1>Planning results</h1>
-  <div class="muted">Each video is expert demo, generated video, and the robot. The gripper line is the command on that step and the measured finger opening.
+  <div class="muted">Each video is expert demo, generated video, and the robot. The white box on the robot panel is the gripper command for that step: positive closes, negative opens.
     Paper reference (JEPA-WM, Robocasa Place, CEM L2, 32 eps × 3 seeds): <span class="ref">30.7% ± 8.0</span>.</div>
   <div id="tabs"></div>
   <table class="summary" id="summary"></table>
@@ -51,23 +51,29 @@
 <main id="grid"></main>
 <script>
 let runs = [], shown = new Set(), experiment = null;
-const ORDER = ["gripper_probe", "lockstep", "lookahead", "calibration", "paper_place", "smoke"];
+const ORDER = ["latest", "gripper_probe", "lockstep", "lookahead", "calibration", "paper_place", "smoke"];
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const $ = (id) => document.getElementById(id);
 
 function experiments() {
   const seen = new Map();
+  const latest = runs.filter((r) => r.latest);
+  if (latest.length) seen.set("latest", "Latest run");
   for (const r of runs) if (!seen.has(r.experiment)) seen.set(r.experiment, r.experiment_title);
   return ORDER.filter((k) => seen.has(k)).concat([...seen.keys()].filter((k) => !ORDER.includes(k)))
-    .map((k) => ({ key: k, title: seen.get(k), runs: runs.filter((r) => r.experiment === k) }));
+    .map((k) => ({ key: k, title: seen.get(k), runs: k === "latest" ? latest : runs.filter((r) => r.experiment === k) }));
 }
 
 function selectExperiment(key) {
   experiment = key;
   shown = new Set();
-  const seen = new Set();
-  const members = runs.filter((r) => r.experiment === key).sort((a, b) => b.run.localeCompare(a.run));
-  for (const r of members) if ((r.episodes.length >= 4 || r.calibration || r.experiment === "gripper_probe") && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
+  if (key === "latest") {
+    for (const r of runs) if (r.latest) shown.add(r.id);
+  } else {
+    const seen = new Set();
+    const members = runs.filter((r) => r.experiment === key).sort((a, b) => b.run.localeCompare(a.run));
+    for (const r of members) if ((r.episodes.length >= 4 || r.calibration || r.experiment === "gripper_probe") && !seen.has(r.label)) { shown.add(r.id); seen.add(r.label); }
+  }
   history.replaceState(null, "", "#" + key);
   render();
 }
@@ -84,18 +90,21 @@ function render() {
   const tabs = experiments();
   $("tabs").innerHTML = tabs.map((t) =>
     `<button data-exp="${esc(t.key)}" class="${t.key === experiment ? "active" : ""}">${esc(t.title)} <span class="muted">${t.runs.length}</span></button>`).join("");
-  const pool = experiment === "lookahead"
+  const pool = experiment === "latest"
+    ? runs.filter((r) => r.latest)
+    : experiment === "lookahead"
     ? runs.filter((r) => r.experiment === "lookahead" || (r.experiment === "paper_place" && (r.goal_source === "expert" || r.variant === "default")))
     : runs.filter((r) => r.experiment === experiment);
   const vis = pool.filter((r) => shown.has(r.id));
   $("summary").innerHTML = "<tr><th>arm</th><th>run</th><th>success</th><th></th><th>mean end dist</th></tr>" + vis.map((r) => {
     const n = r.episodes.length, rate = n ? r.successes / n : 0;
     const dist = n ? r.episodes.reduce((s, e) => s + e.end_distance, 0) / n : 0;
-    return `<tr><td>${esc(r.label)}</td><td class="muted">${esc(r.run)}</td><td>${r.successes}/${n} (${(100 * rate).toFixed(0)}%)</td>
+    const arm = experiment === "latest" ? `Latest · ${r.label}` : r.label;
+    return `<tr><td>${esc(arm)}</td><td class="muted">${esc(r.run)}</td><td>${r.successes}/${n} (${(100 * rate).toFixed(0)}%)</td>
       <td><span class="bar" style="width:${rate * 160}px"></span></td><td>${dist.toFixed(3)}</td></tr>`;
   }).join("");
   $("arms").innerHTML = "<span class='muted'>runs: </span>" + pool.map((r) =>
-    `<label><input type="checkbox" data-run="${esc(r.id)}" ${shown.has(r.id) ? "checked" : ""}> ${esc(r.label)} <span class="muted">${esc(r.run.slice(4, 17))}, ${r.episodes.length} ep</span></label>`).join("");
+    `<label><input type="checkbox" data-run="${esc(r.id)}" ${shown.has(r.id) ? "checked" : ""}> ${esc(experiment === "latest" ? `Latest · ${r.label}` : r.label)} <span class="muted">${esc(r.run.slice(4, 17))}, ${r.episodes.length} ep</span></label>`).join("");
 
   const episodeIds = [...new Set(vis.flatMap((r) => r.episodes.map((e) => e.episode)))].sort((a, b) => a - b);
   const showPrompt = $("showPrompt").checked, onlyDiff = $("onlyDiff").checked;
@@ -110,7 +119,7 @@ function render() {
       if (!e) return `<div class="cell"><div class="muted">${esc(vis[j].label)}: no episode</div></div>`;
       const f = e.files;
       return `<div class="cell ${e.success ? "ok" : "fail"}">
-        <div><span class="badge">${e.success ? "SUCCESS" : "fail"}</span> · ${esc(vis[j].label)} · end dist ${e.end_distance.toFixed(3)} · ${(e.seconds / 60).toFixed(0)} min</div>
+        <div><span class="badge">${e.success ? "SUCCESS" : "fail"}</span> · ${esc(experiment === "latest" ? `Latest · ${vis[j].run}` : vis[j].label)} · end dist ${e.end_distance.toFixed(3)} · ${(e.seconds / 60).toFixed(0)} min</div>
         ${(() => { const src = f.with_target || f.calibration || f.three_way; return src ? `<video src="${src}" controls loop muted preload="metadata"></video>` : ""; })()}
         ${(e.probe || []).map((p) => `<div class="probe"><div>plan at step ${esc(p.step)} · chosen gripper ${(p.chosen_gripper || []).map((v) => v.toFixed(2)).join(", ")} · flipped ${(p.flipped_gripper || []).map((v) => v.toFixed(2)).join(", ")}</div>
           <div class="muted">chosen plan</div><div class="strip">${p.chosen.map((u) => `<img src="${u}">`).join("")}</div>
