@@ -206,6 +206,8 @@ class NevergradPlanner(Planner):
 
         best_solution = optimizer.provide_recommendation().value
         actions = torch.tensor(best_solution, device=z_init.device)
+        # Full horizon, including steps that are planned but not executed. Used only for diagnostics.
+        self.last_full_actions = actions.detach()
         result = PlanningResult(
             actions=actions[: self.num_act_stepped],
             losses=torch.tensor(costs).detach().unsqueeze(-1),
@@ -364,6 +366,8 @@ class CEMPlanner(Planner):
 
         pbar.close()
         self._prev_mean = mean
+        # Full horizon CEM mean. The robot executes only the first num_act_stepped actions.
+        self.last_full_actions = mean.detach()
         a = mean[: self.num_act_stepped]
         if self.distribute_planner:
             dist.broadcast(a, src=0)

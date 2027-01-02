@@ -1,0 +1,16 @@
+# Lockstep episode pair, with decoded CEM predictions. The robot still executes the chosen actions.
+# The second episode is trajectory 7. Each planning step also decodes the same plan with the gripper sign flipped.
+base_config: ../robocasa_pnp_runpod.yaml
+generation_overlays:
+  - configs/video_generation/pnp_counter_top/prompts/default.yaml
+generated_goal:
+  look_ahead: -1
+  advance_when_close: false
+  track_trajectory: true
+  video_fps: 16
+  control_hz: 20
+  gripper_deadzone: 0.15
+  gripper_probe: true
+meta:
+  seed: 1
+  eval_episodes: 2

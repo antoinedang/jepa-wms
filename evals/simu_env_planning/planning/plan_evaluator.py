@@ -5,7 +5,9 @@
 # LICENSE file in the root directory of this source tree.
 #
 
+import json
 import os
+from pathlib import Path
 from time import time
 
 import numpy as np
@@ -58,20 +60,91 @@ def _goal_obs_from_rgb_frame(init_obs, frame, cfg):
     return goal_obs
 
 
-def _representation_distance_to_goal(agent, obs, cfg):
-    """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
-    if agent.objective is None:
-        raise RuntimeError("GC_Agent objective is not set; call set_goal before measuring goal distance")
+@torch.no_grad()
+def _encode_obs(agent, obs, cfg):
     current = prepare_obs(cfg.task_specification.obs, obs)
     if isinstance(current, torch.Tensor):
         current = current.unsqueeze(0).to(agent.device)
     else:
         current = current.clone().to(agent.device).unsqueeze(0)
     # encode → (B, ...); objective expects (T, B, ...) like planner rollouts / episode_plot_utils
-    current_enc = agent.model.encode(current, act=False)
-    timed_enc = current_enc.unsqueeze(0)
-    cost = agent.objective(timed_enc, None, keepdims=False)
+    return agent.model.encode(current, act=False).unsqueeze(0)
+
+
+def _flat_visual_step(encoded):
+    visual = encoded["visual"] if not isinstance(encoded, torch.Tensor) else encoded
+    return visual[:, -1].reshape(-1)
+
+
+def _representation_distance_to_goal(agent, obs, cfg):
+    """Planner cost of the current obs vs the active goal (same objective CEM minimizes)."""
+    if agent.objective is None:
+        raise RuntimeError("GC_Agent objective is not set; call set_goal before measuring goal distance")
+    cost = agent.objective(_encode_obs(agent, obs, cfg), None, keepdims=False)
     return float(cost.reshape(-1)[0].item())
+
+
+@torch.no_grad()
+def _frame_distance_matrix(agent, cfg, init_obs, episode_obses, frames):
+    """Planner cost from every executed observation to every generated frame, [len(obs)][len(frames)].
+
+    Temporarily re-targets the agent at each frame; the caller must restore its goal afterwards.
+    """
+    encodings = [_encode_obs(agent, obs, cfg) for obs in episode_obses]
+    columns = []
+    for frame in frames:
+        goal_obs = _goal_obs_from_rgb_frame(init_obs, frame, cfg)
+        if goal_obs["visual"].shape[0] > agent.model.tubelet_size_enc:
+            goal_obs["visual"] = goal_obs["visual"][-agent.model.tubelet_size_enc :]
+        agent.set_goal(prepare_obs(agent.cfg.task_specification.obs, goal_obs))
+        columns.append([float(agent.objective(enc, None, keepdims=False).reshape(-1)[0].item()) for enc in encodings])
+    return [list(row) for row in zip(*columns)]
+
+
+def _save_gripper_probe(evaluator, agent, cfg, obs, step):
+    """Decode the chosen plan, and the same plan with only the gripper sign flipped.
+
+    The robot still executes the chosen actions. The flipped rollout is diagnostic only.
+    """
+    probe_dir = getattr(evaluator, "probe_dir", None)
+    full_actions = getattr(agent.planner, "last_full_actions", None)
+    z = getattr(agent, "last_plan_z", None)
+    if probe_dir is None or full_actions is None or z is None:
+        raise RuntimeError("Gripper probe is missing the planning directory, chosen actions, or current latent")
+    if full_actions.ndim == 2:
+        chosen = full_actions.unsqueeze(1)
+    elif full_actions.ndim == 3:
+        chosen = full_actions
+    else:
+        raise RuntimeError(f"Unexpected planned action shape {tuple(full_actions.shape)}")
+    if chosen.shape[-1] < 7:
+        raise RuntimeError(f"Gripper probe expected action dim >= 7, got {chosen.shape[-1]}")
+    probe_dir = Path(probe_dir)
+    step_dir = probe_dir / f"step_{int(step):02d}"
+    step_dir.mkdir(parents=True, exist_ok=True)
+    flipped = chosen.clone()
+    flipped[..., 6] = -flipped[..., 6]
+    horizon = chosen.shape[0]
+    for name, actions in (("chosen", chosen), ("flipped", flipped)):
+        predicted = agent.model.unroll(z, act_suffix=actions)
+        decoded = agent.model.decode_unroll(predicted)
+        if decoded is None:
+            raise RuntimeError("Gripper probe could not decode predicted latents")
+        frames = np.asarray(decoded)[-horizon:]
+        if len(frames) != horizon:
+            raise RuntimeError(f"Gripper probe decoded {len(frames)} frames, expected {horizon}")
+        for index, frame in enumerate(frames):
+            Image.fromarray(np.asarray(frame).astype(np.uint8)).save(step_dir / f"{name}_{index}.png")
+    (step_dir / "gripper.json").write_text(
+        json.dumps(
+            {
+                "step": int(step),
+                "chosen_gripper": [float(v) for v in chosen[:, 0, 6].detach().cpu()],
+                "flipped_gripper": [float(v) for v in flipped[:, 0, 6].detach().cpu()],
+            }
+        )
+    )
+    log.info("Saved gripper probe at step %d under %s", int(step), step_dir)
 
 
 class PlanEvaluator:
@@ -592,9 +665,38 @@ class PlanEvaluator:
         self.prev_pred_frames_over_iterations = []
         self.predicted_best_encs_over_iterations = []
 
+        goal_trace = []
+        track_trajectory = bool(goal_schedule is not None and goal_schedule.config.get("track_trajectory"))
+
         def agent_actor(obs, steps_left, plan_vis_path=None):
             nonlocal goal_obs
-            if goal_schedule is not None and generated_goal_frames is not None:
+            if track_trajectory and generated_goal_frames is not None:
+                from evals.video_generation.goal_schedule import frame_at_step
+
+                step = int(env.elapsed_steps())
+                stride = int(agent.model.action_skip)
+                horizon = min(int(agent.planner.horizon), max(int(steps_left or 1), 1))
+                targets = []
+                for index_in_plan in range(1, horizon + 1):
+                    frame_index = frame_at_step(
+                        step + index_in_plan * stride,
+                        goal_schedule.config["video_fps"],
+                        goal_schedule.config["control_hz"],
+                        len(generated_goal_frames),
+                    )
+                    target_obs = _goal_obs_from_rgb_frame(init_obs, generated_goal_frames[frame_index], cfg)
+                    if target_obs["visual"].shape[0] > agent.model.tubelet_size_enc:
+                        target_obs["visual"] = target_obs["visual"][-agent.model.tubelet_size_enc :]
+                    targets.append(prepare_obs(agent.cfg.task_specification.obs, target_obs))
+                agent.set_trajectory(targets)
+                goal_schedule.goal_idx = frame_at_step(
+                    step,
+                    goal_schedule.config["video_fps"],
+                    goal_schedule.config["control_hz"],
+                    len(generated_goal_frames),
+                )
+                goal_trace.append({"step": step, "goal_idx": int(goal_schedule.goal_idx)})
+            elif goal_schedule is not None and generated_goal_frames is not None:
                 if goal_schedule.config["advance_when_close"] and goal_schedule.look_ahead >= 0:
                     distance = _representation_distance_to_goal(agent, obs, cfg)
                     if goal_schedule.maybe_advance(distance):
@@ -612,6 +714,7 @@ class PlanEvaluator:
                             goal_schedule.progress_idx,
                             distance,
                         )
+                goal_trace.append({"step": int(env.elapsed_steps()), "goal_idx": int(goal_schedule.goal_idx)})
             act = agent.act(
                 prepare_obs(agent.cfg.task_specification.obs, obs),
                 steps_left=steps_left,
@@ -621,6 +724,8 @@ class PlanEvaluator:
             self.prev_elite_losses_std.append(agent._prev_elite_losses_std)
             self.prev_pred_frames_over_iterations.append(agent._prev_pred_frames_over_iterations)
             self.predicted_best_encs_over_iterations.append(agent._predicted_best_encs_over_iterations)
+            if goal_schedule is not None and goal_schedule.config.get("gripper_probe"):
+                _save_gripper_probe(self, agent, cfg, obs, env.elapsed_steps())
             return act
 
         episode_obses, ep_reward, planned_actions, infos, success, state_dist = self.unroll_agent(
@@ -735,6 +840,13 @@ class PlanEvaluator:
                     "final_progress_idx": goal_schedule.progress_idx,
                     "final_goal_idx": goal_schedule.goal_idx,
                     "advance_events": list(goal_schedule.advance_events),
+                    "goal_trace": goal_trace,
                 }
+                if goal_schedule.config["log_frame_distances"]:
+                    active_goal = agent.goal_state.squeeze(0)
+                    payload["frame_distances"] = _frame_distance_matrix(
+                        agent, cfg, init_obs, episode_obses, generated_goal_frames
+                    )
+                    agent.set_goal(active_goal)
             return payload
         return episode_metrics

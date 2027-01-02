@@ -1,0 +1,15 @@
+# Lockstep tracking: each CEM predicted state is matched to the generated frame at that future time.
+# Gripper commands smaller than 0.15 keep the previous open/close command. 4 episodes, cached default-prompt videos.
+base_config: ../robocasa_pnp_runpod.yaml
+generation_overlays:
+  - configs/video_generation/pnp_counter_top/prompts/default.yaml
+generated_goal:
+  look_ahead: -1
+  advance_when_close: false
+  track_trajectory: true
+  video_fps: 16
+  control_hz: 20
+  gripper_deadzone: 0.15
+meta:
+  seed: 1
+  eval_episodes: 4
