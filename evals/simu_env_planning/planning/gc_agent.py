@@ -4,6 +4,8 @@
 # The below code is inspired from TD-MPC2 https://github.com/nicklashansen/tdmpc2
 # licensed under the MIT License
 
+from typing import List, Sequence, Union
+
 import torch
 from tensordict import TensorDict
 
@@ -126,11 +128,11 @@ class GC_Agent:
             self.planner.set_objective(self.objective)
 
     @torch.no_grad()
-    def set_trajectory(self, goal_states):
+    def set_trajectory(self, goal_states: Sequence[Union[torch.Tensor, TensorDict]]) -> None:
         """goal_states: list of observations, one per upcoming target frame."""
-        encoded = []
+        encoded: List[torch.Tensor] = []
         for goal_state in goal_states:
-            item = self.model.encode(goal_state.unsqueeze(0), act=False).detach()
+            item: Union[torch.Tensor, TensorDict] = self.model.encode(goal_state.unsqueeze(0), act=False).detach()
             # encode() is [B, T, ...]; keep the last context frame so the stack is [T, B, ...].
             if isinstance(item, TensorDict):
                 encoded.append(item["visual"][:, -1])
