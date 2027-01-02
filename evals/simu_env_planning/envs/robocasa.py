@@ -55,12 +55,39 @@ GRIPPER_WIDTH_SAMPLES = np.array(
 )
 GRIPPER_MAX_WIDTH = float(GRIPPER_WIDTH_SAMPLES[0])
 GRIPPER_MIN_WIDTH = float(GRIPPER_WIDTH_SAMPLES[-1])
+# Preserve up to 4 mm of closing control error so steady-state holding (command ~ 0)
+# does not ratchet an in-contact grasp open, without winding up deadband against releases.
+GRIPPER_MAX_PRELOAD = 0.004
+ROBOTIQ_EQ_SOLREF = "0.002 1"
+ROBOTIQ_EQ_SOLIMP = "0.99 0.999 0.0001"
 
 
 def width_to_joint(width):
     """Map a fingerpad width back to the closing joint angle."""
     width = float(np.clip(width, GRIPPER_MIN_WIDTH, GRIPPER_MAX_WIDTH))
     return float(np.interp(width, GRIPPER_WIDTH_SAMPLES[::-1], GRIPPER_JOINT_SAMPLES[::-1]))
+
+
+def compute_gripper_target_width(actual_width, command, prev_target_width=None, max_preload=GRIPPER_MAX_PRELOAD):
+    """Compute the next fingerpad width target from a closedness delta command.
+
+    Preserves the in-contact closing control error `(actual_width - prev_target_width)`
+    up to `max_preload` so steady-state holding (command ~ 0) does not ratchet open,
+    while capping windup so an open command still releases promptly.
+    """
+    command = float(np.clip(command, -1.0, 1.0))
+    actual_width = float(actual_width)
+    if prev_target_width is None:
+        preserved_error = 0.0
+    else:
+        preserved_error = float(np.clip(actual_width - float(prev_target_width), 0.0, float(max_preload)))
+    return float(
+        np.clip(
+            actual_width - preserved_error - command * GRIPPER_MAX_WIDTH,
+            GRIPPER_MIN_WIDTH,
+            GRIPPER_MAX_WIDTH,
+        )
+    )
 # RoboCasa v0.1 demos number all ten kitchen layouts; the fork's LayoutType drops the small ones and renumbers.
 V01_LAYOUT_NAMES = [
     "one_wall_small",
@@ -113,6 +140,7 @@ class RoboCasaWrapper(gym.Wrapper):
         frameskip = int(getattr(cfg, "frameskip", 1) or 1)
         self._gripper_hold_steps = frameskip if repeat_actskip else 1
         self._gripper_target = None
+        self._gripper_target_width = None
         self._gripper_hold_left = 0
         self.place_threshold = cfg.task_specification.env.get("place_threshold", 0.15)
         logger.info(f"Set {self.reach_threshold=} and {self.place_threshold=}")
@@ -159,12 +187,12 @@ class RoboCasaWrapper(gym.Wrapper):
         stroke = 0.8
         qpos = self._finger_qpos()
         if self._gripper_target is None or self._gripper_hold_left <= 0:
-            command = float(np.clip(tracked[6], -1.0, 1.0))
-            target_width = np.clip(
-                self._fingerpad_width() - command * GRIPPER_MAX_WIDTH,
-                GRIPPER_MIN_WIDTH,
-                GRIPPER_MAX_WIDTH,
+            target_width = compute_gripper_target_width(
+                self._fingerpad_width(),
+                tracked[6],
+                prev_target_width=self._gripper_target_width,
             )
+            self._gripper_target_width = target_width
             target_q = width_to_joint(target_width)
             self._gripper_target = np.array([target_q, target_q])
             self._gripper_hold_left = self._gripper_hold_steps
@@ -266,6 +294,7 @@ class RoboCasaWrapper(gym.Wrapper):
         """
         info = self.env.reset()
         self._gripper_target = None
+        self._gripper_target_width = None
         self._gripper_hold_left = 0
         return self.get_obs_proprio_succ_from_info(info)
 
@@ -434,6 +463,7 @@ class RoboCasaWrapper(gym.Wrapper):
             self.render()
 
         self._gripper_target = None
+        self._gripper_target_width = None
         self._gripper_hold_left = 0
         logger.info(f"robocasa env.prepare() took {time.time() - prep_start_time:.2f} seconds")
         return obs, info
@@ -529,7 +559,7 @@ def _fix_robotiq_85_linkage(model_xml):
     if equality is None:
         equality = ET.SubElement(root, "equality")
     existing_eqs = {
-        (el.attrib.get("joint1", ""), el.attrib.get("joint2", ""))
+        (el.attrib.get("joint1", ""), el.attrib.get("joint2", "")): el
         for el in equality.findall("joint")
     }
     joints_by_name = {j.attrib.get("name", ""): j for j in root.iter("joint")}
@@ -565,9 +595,12 @@ def _fix_robotiq_85_linkage(model_xml):
             ("right_inner_finger_joint", "right_outer_knuckle_joint", "0 -1 0 0 0"),
         ):
             key = (f"{prefix}{j1}", f"{prefix}{j2}")
-            if key not in existing_eqs:
-                ET.SubElement(equality, "joint", {"joint1": key[0], "joint2": key[1], "polycoef": coef})
-                existing_eqs.add(key)
+            eq_el = existing_eqs.get(key)
+            if eq_el is None:
+                eq_el = ET.SubElement(equality, "joint", {"joint1": key[0], "joint2": key[1], "polycoef": coef})
+                existing_eqs[key] = eq_el
+            eq_el.attrib["solref"] = ROBOTIQ_EQ_SOLREF
+            eq_el.attrib["solimp"] = ROBOTIQ_EQ_SOLIMP
 
         for jname, damp in (
             ("finger_joint", "0.3"),
