@@ -1,0 +1,15 @@
+# Written like a training-set caption of an existing video (past tense, observational), not an instruction.
+# Video models are trained on captions, not commands.
+meta:
+  prompt_variant: caption_past_tense
+video_generation:
+  prompt:
+    prompt_template: >-
+      In this video, filmed from a fixed camera in a kitchen, a white robot arm reached over to the
+      {object_description}, picked it up, and {task_description} The {distractor_description} stayed where
+      they were throughout.
+    task_descriptions:
+      robocasa-PnPCounterToCab: placed it on the shelf of the open cabinet above the counter before pulling its gripper back out.
+      robocasa-PnPCounterToSink: dropped it gently into the sink before lifting its gripper back out.
+      robocasa-PnPCounterToMicrowave: set it down on the plate inside the open microwave before pulling its gripper back out.
+      robocasa-PnPCounterToStove: put it into the pan on the stove before lifting its gripper away.

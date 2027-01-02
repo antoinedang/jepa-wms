@@ -1,0 +1,34 @@
+# Mechanical, joint-level description: the 7-joint arm, the two-finger gripper, and the stage-by-stage
+# motion of shoulder/elbow/wrist/fingers. Tests whether explicit embodiment stops the arm from morphing.
+meta:
+  prompt_variant: kinematic
+video_generation:
+  prompt:
+    robot_description: >-
+      a white Franka Panda robot arm with seven revolute joints and a two-finger parallel-jaw gripper,
+      mounted on a wheeled mobile base that stays parked
+    prompt_template: >-
+      Fixed camera. The scene shows {robot_description}. The arm is rigid: its links never bend, stretch or
+      change length; only the seven joints rotate, and the two gripper fingers slide open and closed.
+      Stage 1, reach: the shoulder and elbow joints rotate to move the open gripper above the
+      {object_description}. Stage 2, grasp: the wrist pitches down, the gripper lowers, and the fingers close
+      on the {object_description}. Stage 3, lift: the elbow rotates and the {object_description} rises,
+      held between the fingers. {task_description} The base, the {distractor_description} and the kitchen
+      never move.
+    task_descriptions:
+      robocasa-PnPCounterToCab: >-
+        Stage 4, transport: the shoulder lifts and the arm extends into the open cabinet above the counter.
+        Stage 5, place: the gripper lowers the {object_description} onto the cabinet shelf and the fingers
+        open. Stage 6, retract: the arm pulls back out of the cabinet and stops.
+      robocasa-PnPCounterToSink: >-
+        Stage 4, transport: the base joint rotates and swings the arm over the sink. Stage 5, place: the
+        wrist lowers the {object_description} into the sink basin and the fingers open. Stage 6, retract:
+        the arm lifts back out of the sink and stops.
+      robocasa-PnPCounterToMicrowave: >-
+        Stage 4, transport: the arm extends forward through the open microwave door. Stage 5, place: the
+        gripper sets the {object_description} on the plate inside and the fingers open. Stage 6, retract:
+        the arm pulls back out of the microwave and stops.
+      robocasa-PnPCounterToStove: >-
+        Stage 4, transport: the base joint rotates and swings the arm over the stove. Stage 5, place: the
+        wrist lowers the {object_description} into the pan and the fingers open. Stage 6, retract: the arm
+        lifts away from the pan and stops.

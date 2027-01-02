@@ -1,0 +1,10 @@
+# The model-screen prompt (robocasa_counter_to_x.yaml) minus the sentence naming the other objects in the
+# scene and saying they stay put; tests whether listing the distractors helps at all.
+meta:
+  prompt_variant: baseline
+video_generation:
+  prompt:
+    prompt_template: >-
+      A continuous fixed-camera video shows {robot_description}. Task: {task_description}
+      Only the {object_description} moves, and only while the gripper holds it. The robot,
+      objects, counter, cabinets and appliances keep their shape; nothing teleports or morphs.

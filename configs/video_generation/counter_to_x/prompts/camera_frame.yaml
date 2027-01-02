@@ -1,0 +1,16 @@
+# Describes the task in image coordinates (what is where in the frame) and forbids anything leaving it.
+# Aimed squarely at the "task finished off-camera" failure: the destination is named as part of the picture.
+meta:
+  prompt_variant: camera_frame
+video_generation:
+  prompt:
+    prompt_template: >-
+      A static camera image comes to life; the framing never changes. The white robot arm is on one side of
+      the picture and the {object_description} is on the counter in the lower part of the picture.
+      {task_description} The arm, the {object_description} and the destination stay inside the picture the
+      whole time; nothing exits the frame. The {distractor_description} do not move.
+    task_descriptions:
+      robocasa-PnPCounterToCab: The arm picks up the {object_description} and places it on the visible shelf of the open cabinet in the upper part of the picture, then pulls back.
+      robocasa-PnPCounterToSink: The arm picks up the {object_description} and lowers it into the visible sink, then pulls back.
+      robocasa-PnPCounterToMicrowave: The arm picks up the {object_description} and places it inside the visible open microwave, then pulls back.
+      robocasa-PnPCounterToStove: The arm picks up the {object_description} from the plate and lowers it into the visible pan on the stove, then pulls back.

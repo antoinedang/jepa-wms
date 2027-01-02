@@ -65,6 +65,12 @@ parser.add_argument(
     choices=["reach", "pick", "place", "reach-pick", "pick-place", "reach-pick-place"],
     help="Override task_specification.env.subtask for video-generation evals",
 )
+parser.add_argument(
+    "--overlay",
+    action="append",
+    default=[],
+    help="YAML merged on top of --fname (repeatable, in order), e.g. a prompt variant for any task config",
+)
 
 
 def process_main(args, rank, fname, world_size, devices):
@@ -83,7 +89,11 @@ def process_main(args, rank, fname, world_size, devices):
     logger.info(f"called-params {fname}")
 
     # Load config (supports optional recursive `base_config` overlays)
-    params = OmegaConf.to_container(load_omegaconf_with_base(fname), resolve=False)
+    config = load_omegaconf_with_base(fname)
+    for overlay in args.overlay:
+        logger.info(f"overlay {overlay}")
+        config = OmegaConf.merge(config, load_omegaconf_with_base(overlay))
+    params = OmegaConf.to_container(config, resolve=False)
     if args.eval_episodes is not None:
         params.setdefault("meta", {})["eval_episodes"] = args.eval_episodes
     if args.render_onscreen:

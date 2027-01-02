@@ -1,0 +1,15 @@
+# Narrated by the robot. An odd register for a video caption, which is the point: a big step in an unusual
+# direction. third_person.yaml is the same text in the third person, for a controlled comparison.
+meta:
+  prompt_variant: first_person
+video_generation:
+  prompt:
+    prompt_template: >-
+      I am the white robot arm in this kitchen, filmed by a fixed camera. I reach for the
+      {object_description} on the counter, close my gripper on it and lift it. Then {task_description} I do
+      not touch the {distractor_description}.
+    task_descriptions:
+      robocasa-PnPCounterToCab: I carry it into the open cabinet above me, set it on the shelf, open my gripper and pull back.
+      robocasa-PnPCounterToSink: I carry it over the sink, lower it into the basin, open my gripper and lift back out.
+      robocasa-PnPCounterToMicrowave: I carry it into the open microwave, set it on the plate, open my gripper and pull back.
+      robocasa-PnPCounterToStove: I carry it over to the pan on the stove, lower it in, open my gripper and lift away.
