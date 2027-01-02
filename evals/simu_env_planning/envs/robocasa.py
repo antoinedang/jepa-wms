@@ -27,6 +27,39 @@ os.environ["PYOPENGL_PLATFORM"] = "egl"
 
 RCASA_CONTROLLER_INPUT_LIMS = np.array([1.0, -1])
 RCASA_CONTROLLER_OUTPUT_LIMS = np.array([0.05, 0.05, 0.05, 0.5, 0.5, 0.5, 1.0])
+# Pad-center distance of the 4-bar Robotiq 2F-85 model across the full actuator stroke [0, 0.8].
+GRIPPER_JOINT_SAMPLES = np.array(
+    [0.00, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80]
+)
+GRIPPER_WIDTH_SAMPLES = np.array(
+    [
+        0.08746,
+        0.08310,
+        0.07854,
+        0.07380,
+        0.06891,
+        0.06388,
+        0.05872,
+        0.05344,
+        0.04806,
+        0.04259,
+        0.03704,
+        0.03143,
+        0.02580,
+        0.02013,
+        0.01443,
+        0.00873,
+        0.00301,
+    ]
+)
+GRIPPER_MAX_WIDTH = float(GRIPPER_WIDTH_SAMPLES[0])
+GRIPPER_MIN_WIDTH = float(GRIPPER_WIDTH_SAMPLES[-1])
+
+
+def width_to_joint(width):
+    """Map a fingerpad width back to the closing joint angle."""
+    width = float(np.clip(width, GRIPPER_MIN_WIDTH, GRIPPER_MAX_WIDTH))
+    return float(np.interp(width, GRIPPER_WIDTH_SAMPLES[::-1], GRIPPER_JOINT_SAMPLES[::-1]))
 
 logging.basicConfig(stream=sys.stdout, level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -60,6 +93,12 @@ class RoboCasaWrapper(gym.Wrapper):
             low=np.full(self.action_dim, -1.0), high=np.full(self.action_dim, 1.0), dtype=np.float32
         )
         self.reach_threshold = cfg.task_specification.env.get("reach_threshold", 0.2)
+        planner = getattr(cfg, "planner", None)
+        repeat_actskip = bool(getattr(planner, "repeat_actskip", False))
+        frameskip = int(getattr(cfg, "frameskip", 1) or 1)
+        self._gripper_hold_steps = frameskip if repeat_actskip else 1
+        self._gripper_target = None
+        self._gripper_hold_left = 0
         self.place_threshold = cfg.task_specification.env.get("place_threshold", 0.15)
         logger.info(f"Set {self.reach_threshold=} and {self.place_threshold=}")
         if self.custom_task:
@@ -80,6 +119,43 @@ class RoboCasaWrapper(gym.Wrapper):
         # Convert to Euler angles (xyz order, radians)
         eef_euler = R.from_quat(eef_quat_xyzw).as_euler("xyz", degrees=False)
         return eef_euler  # shape (3,)
+
+    def _finger_qpos(self):
+        robot = self.env.robots[0]
+        indexes = robot._ref_gripper_joint_pos_indexes["right"]
+        return np.asarray(self.env.sim.data.qpos[indexes], dtype=float)
+
+    def _fingerpad_width(self):
+        names = self.env.sim.model.geom_names
+        left = next(name for name in names if name.endswith("left_fingerpad_collision"))
+        right = next(name for name in names if name.endswith("right_fingerpad_collision"))
+        left_pos = self.env.sim.data.get_geom_xpos(left)
+        right_pos = self.env.sim.data.get_geom_xpos(right)
+        return float(np.linalg.norm(left_pos - right_pos))
+
+    def _track_gripper_target(self, action):
+        """Turn a closedness delta into a width target, then hold that target.
+
+        A command of -0.2 opens the gripper by 20% of its maximum width.
+        The same planned command is repeated for several controller steps, so
+        the target is set once and the later steps only correct the remaining error.
+        """
+        tracked = np.array(action, dtype=float, copy=True)
+        stroke = 0.8
+        qpos = self._finger_qpos()
+        if self._gripper_target is None or self._gripper_hold_left <= 0:
+            command = float(np.clip(tracked[6], -1.0, 1.0))
+            target_width = np.clip(
+                self._fingerpad_width() - command * GRIPPER_MAX_WIDTH,
+                GRIPPER_MIN_WIDTH,
+                GRIPPER_MAX_WIDTH,
+            )
+            target_q = width_to_joint(target_width)
+            self._gripper_target = np.array([target_q, target_q])
+            self._gripper_hold_left = self._gripper_hold_steps
+        tracked[6] = float(np.clip(np.mean(self._gripper_target - qpos) / stroke, -1.0, 1.0))
+        self._gripper_hold_left -= 1
+        return tracked
 
     def gripper_2d_to_1d(self, gripper_qpos):
         """
@@ -174,6 +250,8 @@ class RoboCasaWrapper(gym.Wrapper):
         Reset the environment and return the initial observation.
         """
         info = self.env.reset()
+        self._gripper_target = None
+        self._gripper_hold_left = 0
         return self.get_obs_proprio_succ_from_info(info)
 
     def step(self, action):
@@ -191,6 +269,7 @@ class RoboCasaWrapper(gym.Wrapper):
         scaled_action = full_action.copy()
         if self.rescale_act_droid_to_rcasa:
             scaled_action[:7] = full_action[:7] * RCASA_CONTROLLER_INPUT_LIMS[0] / RCASA_CONTROLLER_OUTPUT_LIMS
+        scaled_action = self._track_gripper_target(scaled_action)
 
         info, reward, done, _ = self.env.step(scaled_action)
         obs, info = self.get_obs_proprio_succ_from_info(info)
@@ -318,6 +397,8 @@ class RoboCasaWrapper(gym.Wrapper):
             logger.info("Opening live RoboCasa camera window with camera %s", self.camera_name)
             self.render()
 
+        self._gripper_target = None
+        self._gripper_hold_left = 0
         logger.info(f"robocasa env.prepare() took {time.time() - prep_start_time:.2f} seconds")
         return obs, info
 
@@ -378,11 +459,99 @@ def update_mjcf_paths(object_cfgs):
     return object_cfgs
 
 
+def _fix_robotiq_85_linkage(model_xml):
+    """Replace the loose Robotiq85 spring tendons with exact 4-bar joint equalities.
+
+    Saved HDF5 model XMLs embed the stock robosuite Robotiq85 XML, whose inner
+    knuckles collide with the inner fingers and stall the gripper short of target
+    widths. Patching it here keeps reloaded episodes aligned with the fixed XML.
+    """
+    import xml.etree.ElementTree as ET
+
+    if "robotiq_85_adapter_link" not in model_xml:
+        return model_xml
+
+    root = ET.fromstring(model_xml)
+    prefixes = []
+    for body in root.iter("body"):
+        name = body.attrib.get("name", "")
+        if name.endswith("robotiq_85_adapter_link"):
+            prefixes.append(name[: -len("robotiq_85_adapter_link")])
+    if not prefixes:
+        return model_xml
+
+    tendon = root.find("tendon")
+    contact = root.find("contact")
+    if contact is None:
+        contact = ET.SubElement(root, "contact")
+    existing_excludes = {
+        frozenset((el.attrib.get("body1", ""), el.attrib.get("body2", "")))
+        for el in contact.findall("exclude")
+    }
+    equality = root.find("equality")
+    if equality is None:
+        equality = ET.SubElement(root, "equality")
+    existing_eqs = {
+        (el.attrib.get("joint1", ""), el.attrib.get("joint2", ""))
+        for el in equality.findall("joint")
+    }
+    joints_by_name = {j.attrib.get("name", ""): j for j in root.iter("joint")}
+
+    for prefix in prefixes:
+        if tendon is not None:
+            for child in list(tendon):
+                if child.attrib.get("name", "") in (
+                    f"{prefix}finger1_12_cpl",
+                    f"{prefix}finger2_12_cpl",
+                ):
+                    tendon.remove(child)
+
+        for b1, b2 in (
+            ("left_inner_knuckle", "left_inner_finger"),
+            ("left_inner_knuckle", "left_outer_knuckle"),
+            ("right_inner_knuckle", "right_inner_finger"),
+            ("right_inner_knuckle", "right_outer_knuckle"),
+            ("robotiq_85_adapter_link", "left_outer_knuckle"),
+            ("robotiq_85_adapter_link", "left_inner_knuckle"),
+            ("robotiq_85_adapter_link", "right_outer_knuckle"),
+            ("robotiq_85_adapter_link", "right_inner_knuckle"),
+        ):
+            pair = frozenset((f"{prefix}{b1}", f"{prefix}{b2}"))
+            if pair not in existing_excludes:
+                ET.SubElement(contact, "exclude", {"body1": f"{prefix}{b1}", "body2": f"{prefix}{b2}"})
+                existing_excludes.add(pair)
+
+        for j1, j2, coef in (
+            ("left_inner_knuckle_joint", "finger_joint", "0 1 0 0 0"),
+            ("left_inner_finger_joint", "finger_joint", "0 -1 0 0 0"),
+            ("right_inner_knuckle_joint", "right_outer_knuckle_joint", "0 1 0 0 0"),
+            ("right_inner_finger_joint", "right_outer_knuckle_joint", "0 -1 0 0 0"),
+        ):
+            key = (f"{prefix}{j1}", f"{prefix}{j2}")
+            if key not in existing_eqs:
+                ET.SubElement(equality, "joint", {"joint1": key[0], "joint2": key[1], "polycoef": coef})
+                existing_eqs.add(key)
+
+        for jname, damp in (
+            ("finger_joint", "0.3"),
+            ("right_outer_knuckle_joint", "0.3"),
+            ("left_inner_finger_joint", "0.05"),
+            ("left_inner_knuckle_joint", "0.05"),
+            ("right_inner_finger_joint", "0.05"),
+            ("right_inner_knuckle_joint", "0.05"),
+        ):
+            joint = joints_by_name.get(f"{prefix}{jname}")
+            if joint is not None and "damping" not in joint.attrib:
+                joint.attrib["damping"] = damp
+
+    return ET.tostring(root, encoding="unicode")
+
+
 def _prepare_xml(env, model_xml):
     robosuite_version_id = int(robosuite.__version__.split(".")[1])
     if robosuite_version_id <= 3:
         from robosuite.utils.mjcf_utils import postprocess_model_xml
 
-        return postprocess_model_xml(model_xml)
+        return _fix_robotiq_85_linkage(postprocess_model_xml(model_xml))
     else:
-        return env.edit_model_xml(model_xml)
+        return _fix_robotiq_85_linkage(env.edit_model_xml(model_xml))
