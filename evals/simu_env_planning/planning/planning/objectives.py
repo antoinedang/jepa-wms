@@ -5,7 +5,7 @@
 # LICENSE file in the root directory of this source tree.
 #
 
-from typing import Union
+from typing import Any, Optional, Union
 
 import torch
 from tensordict import TensorDict
@@ -150,6 +150,46 @@ class ReprTargetDistMPCObjective(BaseMPCObjective):
         elif self.sum_all_diffs:
             diff = diff.cumsum(0).flip(0)
         return diff
+
+
+def _flat_visual(encodings: Union[torch.Tensor, TensorDict]) -> torch.Tensor:
+    visual: torch.Tensor = encodings["visual"] if isinstance(encodings, TensorDict) else encodings
+    if visual.ndim < 2:
+        raise ValueError(f"Expected at least [T, B, ...] encodings, got {tuple(visual.shape)}")
+    return visual.reshape(visual.shape[0], visual.shape[1], -1)
+
+
+class TrajectoryDistMPCObjective(BaseMPCObjective):
+    """Match each predicted step to a frame of a target trajectory.
+
+    target_enc is (T, 1, ...) from encoding the video frames at the predicted times.
+    """
+
+    def __init__(
+        self,
+        cfg: Optional[Any],
+        target_enc: Union[torch.Tensor, TensorDict],
+        **kwargs: Any,
+    ) -> None:
+        self.cfg: Optional[Any] = cfg
+        self.target_enc: Union[torch.Tensor, TensorDict] = target_enc
+
+    def __call__(
+        self,
+        encodings: Union[torch.Tensor, TensorDict],
+        actions: Optional[torch.Tensor],
+        keepdims: bool = False,
+    ) -> torch.Tensor:
+        predicted: torch.Tensor = _flat_visual(encodings)
+        target: torch.Tensor = _flat_visual(self.target_enc)
+        steps: int = min(predicted.shape[0], target.shape[0])
+        predicted = predicted[-steps:]
+        target = target[:steps]
+        squared: torch.Tensor = (predicted - target).pow(2)
+        loss: torch.Tensor = squared.mean(dim=-1)
+        if keepdims:
+            return loss
+        return loss.mean(dim=0)
 
 
 class ReprTargetDistL1MPCObjective(BaseMPCObjective):

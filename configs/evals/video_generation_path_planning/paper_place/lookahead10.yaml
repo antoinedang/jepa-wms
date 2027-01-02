@@ -1,0 +1,8 @@
+# Look-ahead ablation: waypoint 10 generated frames ahead (default prompt, cached videos), advance when planner cost < 0.02.
+base_config: ../robocasa_pnp_runpod.yaml
+generation_overlays:
+  - configs/video_generation/pnp_counter_top/prompts/default.yaml
+generated_goal:
+  look_ahead: 10
+  advance_when_close: true
+  close_threshold: 0.02

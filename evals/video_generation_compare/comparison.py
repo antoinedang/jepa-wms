@@ -95,6 +95,7 @@ def run_episodes(
     save_progress,
     continue_on_error=True,
     max_consecutive_failures=3,
+    start_episode=0,
 ):
     """Run episodes, persisting progress after each one.
 
@@ -109,7 +110,9 @@ def run_episodes(
     logger = logging.getLogger(__name__)
     results, failures = [], []
     consecutive = 0
-    for episode in range(int(num_episodes)):
+    first_episode = int(start_episode)
+    episode_count = int(num_episodes)
+    for episode in range(first_episode, first_episode + episode_count):
         try:
             result = run_episode(episode)
         except Exception as error:
@@ -121,7 +124,12 @@ def run_episodes(
             episode_dir.mkdir(parents=True, exist_ok=True)
             (episode_dir / "error.txt").write_text(trace)
             failures.append({"episode": episode, "error": f"{type(error).__name__}: {error}"})
-            logger.error("Episode %d/%d FAILED (%s); continuing", episode + 1, num_episodes, error)
+            logger.error(
+                "Episode %d/%d FAILED (%s); continuing",
+                episode + 1,
+                first_episode + episode_count,
+                error,
+            )
             logger.error("%s", trace)
             _empty_cuda_cache()
         else:
@@ -290,7 +298,12 @@ def compare_episode(
     path_follow_callback=None,
     generated_goal_config=None,
     used_trajectories=None,
+    goal_source="generated",
 ):
+    """goal_source="expert" skips the video model and plans toward the demo's own frames, giving an
+    expert-goal baseline on exactly the episodes the generated-goal arms sample."""
+    if goal_source not in ("generated", "expert"):
+        raise ValueError(f"Unknown goal_source {goal_source!r}; expected 'generated' or 'expert'")
     env_subtask = cfg.task_specification.env.get("subtask")
     sample_slice = bool(cfg.task_specification.env.get("sample_subtask_slice", True))
     trajectory_index, observations, states, episode_info = _sample_robocasa_trajectory(
@@ -336,12 +349,15 @@ def compare_episode(
     prompt = build_task_prompt(prompt_config, cfg.task_specification.task, prompt_subtask)
     if scene_fields["object_description"] not in prompt:
         raise ValueError(f"Prompt does not name the target object {scene_fields['object_description']!r}: {prompt}")
-    generation_start = perf_counter()
-    generated = generator.generate(Image.fromarray(conditioning_image), prompt, seed=episode_seed)
-    generation_seconds = perf_counter() - generation_start
-    cache_hit = bool(getattr(generator, "last_cache_hit", False))
-    if getattr(generator, "last_generation_seconds", None) is not None:
-        generation_seconds = float(generator.last_generation_seconds)
+    if goal_source == "expert":
+        generated, generation_seconds, cache_hit = list(reference), 0.0, False
+    else:
+        generation_start = perf_counter()
+        generated = generator.generate(Image.fromarray(conditioning_image), prompt, seed=episode_seed)
+        generation_seconds = perf_counter() - generation_start
+        cache_hit = bool(getattr(generator, "last_cache_hit", False))
+        if getattr(generator, "last_generation_seconds", None) is not None:
+            generation_seconds = float(generator.last_generation_seconds)
     generated_native = [to_rgb_image(frame) for frame in generated]
 
     num_frames = min(len(reference), len(generated_native))
@@ -379,7 +395,8 @@ def compare_episode(
         "model_family": model_config["family"],
         "generation_seconds": generation_seconds,
         "generation_cache_hit": cache_hit,
-        "generation_cache_path": getattr(generator, "last_cache_path", None),
+        "generation_cache_path": None if goal_source == "expert" else getattr(generator, "last_cache_path", None),
+        "goal_source": goal_source,
         "conditioning_shape": list(conditioning_image.shape),
         "conditioning_dtype": str(conditioning_image.dtype),
         "generated_raw_frames": len(generated_native),
@@ -427,6 +444,19 @@ def compare_episode(
             )
         ]
         _save_video(three_way_frames, episode_dir / "side_by_side_with_path_following.mp4", fps)
+        # Expert, generated, and robot side by side.
+        grid_frames = []
+        for step, path_frame in enumerate(path_frames):
+            size = (path_frame.shape[1], path_frame.shape[0])
+            frac = 0 if len(path_frames) < 2 else step / (len(path_frames) - 1)
+            expert_panel = np.asarray(
+                Image.fromarray(reference[round(frac * (len(reference) - 1))]).resize(size)
+            )
+            generated_panel = np.asarray(
+                Image.fromarray(to_rgb_image(generated_native[round(frac * (len(generated_native) - 1))])).resize(size)
+            )
+            grid_frames.append(np.concatenate((expert_panel, generated_panel, path_frame), axis=1))
+        _save_video(grid_frames, episode_dir / "robot_with_target.mp4", fps)
 
         actions = np.asarray(path_result["actions"], dtype=np.float32)
         np.save(episode_dir / "path_actions.npy", actions)
@@ -442,6 +472,8 @@ def compare_episode(
             "generated_goal_schedule": schedule_meta,
             "step_trace": path_result["trace"],
         }
+        if path_result.get("frame_distances") is not None:
+            path_metadata["frame_distances"] = path_result["frame_distances"]
         with (episode_dir / "path_following.json").open("w") as path_file:
             json.dump(path_metadata, path_file, indent=2)
         episode_result.update(

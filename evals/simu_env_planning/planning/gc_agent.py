@@ -4,12 +4,16 @@
 # The below code is inspired from TD-MPC2 https://github.com/nicklashansen/tdmpc2
 # licensed under the MIT License
 
+from typing import List, Sequence, Union
+
 import torch
+from tensordict import TensorDict
 
 from evals.simu_env_planning.planning.planning.objectives import (
     ReprTargetCosMPCObjective,
     ReprTargetDistL1MPCObjective,
     ReprTargetDistMPCObjective,
+    TrajectoryDistMPCObjective,
 )
 from evals.simu_env_planning.planning.planning.planner import (
     AdamPlanner,
@@ -123,6 +127,23 @@ class GC_Agent:
         if self.planner is not None:
             self.planner.set_objective(self.objective)
 
+    @torch.no_grad()
+    def set_trajectory(self, goal_states: Sequence[Union[torch.Tensor, TensorDict]]) -> None:
+        """goal_states: list of observations, one per upcoming target frame."""
+        encoded: List[torch.Tensor] = []
+        for goal_state in goal_states:
+            item: Union[torch.Tensor, TensorDict] = self.model.encode(goal_state.unsqueeze(0), act=False).detach()
+            # encode() is [B, T, ...]; keep the last context frame so the stack is [T, B, ...].
+            if isinstance(item, TensorDict):
+                encoded.append(item["visual"][:, -1])
+            else:
+                encoded.append(item[:, -1])
+        self.goal_state_enc = torch.stack(encoded, dim=0)
+        self.goal_state = goal_states[-1].unsqueeze(0)
+        self.objective = TrajectoryDistMPCObjective(self.cfg, target_enc=self.goal_state_enc)
+        if self.planner is not None:
+            self.planner.set_objective(self.objective)
+
     def plan(
         self,
         z,
@@ -174,6 +195,7 @@ class GC_Agent:
         elif self.cfg.task_specification.obs == "rgb_state":
             obs = obs.to(self.device, non_blocking=True).unsqueeze(0)
         z = self.model.encode(obs, act=True)
+        self.last_plan_z = z
         a = self.plan(
             z,
             steps_left=steps_left,

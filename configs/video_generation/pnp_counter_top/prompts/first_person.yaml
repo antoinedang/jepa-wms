@@ -1,0 +1,10 @@
+# first_person (top-rated with json_structured in the counter-to-X ablation), rewritten for the paper's
+# PnPCounterTop "place" segment: the object starts in the gripper and ends on a clear counter spot.
+meta:
+  prompt_variant: first_person
+video_generation:
+  prompt:
+    prompt_template: >-
+      I am the white robot arm in this kitchen, filmed by a fixed camera. I am already holding the
+      {object_description} in my gripper. I carry it to a clear spot on the same counter, at least 10 cm
+      from where it started, lower it until it rests on the counter, open my gripper and pull back.

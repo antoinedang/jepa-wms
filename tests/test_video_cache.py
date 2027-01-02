@@ -139,6 +139,25 @@ def test_run_episodes_skips_failures_and_saves_progress_each_episode(tmp_path):
     assert json.loads((tmp_path / "failures.json").read_text())[0]["episode"] == 1
 
 
+def test_run_episodes_can_start_at_a_later_episode(tmp_path):
+    seen = []
+
+    def run_episode(episode):
+        seen.append(episode)
+        return {"episode": episode}
+
+    results, failures = run_episodes(
+        num_episodes=1,
+        start_episode=1,
+        run_episode=run_episode,
+        output_dir=tmp_path,
+        save_progress=lambda results: None,
+    )
+    assert seen == [1]
+    assert [r["episode"] for r in results] == [1]
+    assert failures == []
+
+
 def test_run_episodes_aborts_after_consecutive_failures_but_keeps_progress(tmp_path):
     saved = []
 

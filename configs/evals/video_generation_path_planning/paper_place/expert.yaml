@@ -1,0 +1,4 @@
+# Paper PnPCounterTop place, CEM 15x300, goal = the demo's own final frame on the same episodes the
+# generated-goal arms sample. Run with --video-model-profile static_baseline so no video model loads.
+base_config: ../robocasa_pnp_runpod.yaml
+goal_source: expert
