@@ -3,16 +3,16 @@ import xml.etree.ElementTree as ET
 
 import mujoco
 import numpy as np
+import pytest
 
 from evals.simu_env_planning.envs.robocasa import (
     GRIPPER_MAX_PRELOAD,
     GRIPPER_MAX_WIDTH,
     GRIPPER_MIN_WIDTH,
-    ROBOTIQ_EQ_SOLIMP,
-    ROBOTIQ_EQ_SOLREF,
-    _fix_robotiq_85_linkage,
+    GRIPPER_WIDTH_SPAN,
     compute_gripper_target_width,
-    width_to_joint,
+    fingerpad_min_width,
+    width_to_ctrl,
 )
 from robosuite.models.grippers.robotiq_85_gripper import Robotiq85Gripper
 from robosuite.utils.mjcf_utils import xml_path_completion
@@ -26,69 +26,20 @@ def test_gripper_command_maps_to_stroke_fraction():
     assert np.allclose(closed, [0.16, 0.16])
 
 
-def test_width_target_uses_fraction_of_max_width():
-    current_width = 0.04
-    open_width = current_width - (-0.2) * GRIPPER_MAX_WIDTH
-    close_width = current_width - (0.2) * GRIPPER_MAX_WIDTH
-    assert np.isclose(open_width - current_width, 0.2 * GRIPPER_MAX_WIDTH)
-    assert np.isclose(current_width - close_width, 0.2 * GRIPPER_MAX_WIDTH)
-    assert width_to_joint(GRIPPER_MAX_WIDTH) == 0.0
-    assert width_to_joint(GRIPPER_MIN_WIDTH) == 0.8
-    assert np.isclose(width_to_joint(0.06891), 0.20)
-    assert np.isclose(width_to_joint(0.04806), 0.40)
+def test_width_to_ctrl_uses_stock_robotiq_calibration():
+    assert width_to_ctrl(GRIPPER_MAX_WIDTH) == 0.0
+    assert width_to_ctrl(GRIPPER_MIN_WIDTH) == 0.8
+    assert np.isclose(width_to_ctrl(0.08376), 0.20)
+    assert np.isclose(width_to_ctrl(0.06665), 0.40)
+    assert np.isclose(width_to_ctrl(0.04162), 0.60)
 
 
-def test_fix_robotiq_85_linkage_patches_saved_xml_idempotently():
-    xml_path = Path(__file__).resolve().parents[1] / "evals/simu_env_planning/envs/robocasa/PnPCounterTop_model.xml"
-    raw = xml_path.read_text()
-    patched = _fix_robotiq_85_linkage(raw)
-    patched_twice = _fix_robotiq_85_linkage(patched)
-    root = ET.fromstring(patched_twice)
-
-    tendons = [el.attrib.get("name", "") for el in root.findall("./tendon/fixed")]
-    assert "gripper0_right_finger1_12_cpl" not in tendons
-    assert "gripper0_right_finger2_12_cpl" not in tendons
-
-    eq_joints = {
-        (el.attrib["joint1"], el.attrib["joint2"], el.attrib["polycoef"], el.attrib.get("solref"), el.attrib.get("solimp"))
-        for el in root.findall("./equality/joint")
-    }
-    assert (
-        "gripper0_right_left_inner_knuckle_joint",
-        "gripper0_right_finger_joint",
-        "0 1 0 0 0",
-        ROBOTIQ_EQ_SOLREF,
-        ROBOTIQ_EQ_SOLIMP,
-    ) in eq_joints
-    assert (
-        "gripper0_right_left_inner_finger_joint",
-        "gripper0_right_finger_joint",
-        "0 -1 0 0 0",
-        ROBOTIQ_EQ_SOLREF,
-        ROBOTIQ_EQ_SOLIMP,
-    ) in eq_joints
-    assert (
-        "gripper0_right_right_inner_knuckle_joint",
-        "gripper0_right_right_outer_knuckle_joint",
-        "0 1 0 0 0",
-        ROBOTIQ_EQ_SOLREF,
-        ROBOTIQ_EQ_SOLIMP,
-    ) in eq_joints
-    assert (
-        "gripper0_right_right_inner_finger_joint",
-        "gripper0_right_right_outer_knuckle_joint",
-        "0 -1 0 0 0",
-        ROBOTIQ_EQ_SOLREF,
-        ROBOTIQ_EQ_SOLIMP,
-    ) in eq_joints
-    assert len(root.findall("./equality/joint")) == 4
-
-    excludes = {
-        frozenset((el.attrib["body1"], el.attrib["body2"]))
-        for el in root.findall("./contact/exclude")
-    }
-    assert frozenset(("gripper0_right_left_inner_knuckle", "gripper0_right_left_inner_finger")) in excludes
-    assert frozenset(("gripper0_right_right_inner_knuckle", "gripper0_right_right_inner_finger")) in excludes
+def test_stock_robotiq_xml_keeps_upstream_tendons_without_equality_overrides():
+    xml_path = Path(xml_path_completion("grippers/robotiq_gripper_85.xml")).resolve()
+    root = ET.fromstring(xml_path.read_text())
+    tendons = {el.attrib.get("name", "") for el in root.findall("./tendon/fixed")}
+    assert {"finger1_12_cpl", "finger2_12_cpl"}.issubset(tendons)
+    assert root.findall("./equality/joint") == []
 
 
 def test_compute_gripper_target_width_preserves_bounded_error():
@@ -100,16 +51,23 @@ def test_compute_gripper_target_width_preserves_bounded_error():
     assert np.isclose(clamped, actual - GRIPPER_MAX_PRELOAD)
     # Small negative noise (-0.004) moves smoothly from preserved target without dropping.
     tiny_open = compute_gripper_target_width(actual, -0.004, prev_target_width=0.054)
-    assert np.isclose(tiny_open, 0.054 + 0.004 * GRIPPER_MAX_WIDTH)
+    assert np.isclose(tiny_open, 0.054 + 0.004 * GRIPPER_WIDTH_SPAN)
     # Larger open (-0.10) overcomes capped preload immediately even after a saturated close.
     opened = compute_gripper_target_width(actual, -0.10, prev_target_width=0.010)
     assert opened > actual
     # In free space (prev_target == actual), preserved error is 0 -> pure relative width delta.
     free_close = compute_gripper_target_width(0.06, 0.2, prev_target_width=0.06)
-    assert np.isclose(free_close, 0.06 - 0.2 * GRIPPER_MAX_WIDTH)
+    assert np.isclose(free_close, 0.06 - 0.2 * GRIPPER_WIDTH_SPAN)
 
 
-def test_robotiq_85_holds_box_on_small_close_and_hold_then_releases_on_open():
+def _box_contact_count(data, box_geom_id):
+    return sum(
+        1 for ci in range(data.ncon) if data.contact[ci].geom1 == box_geom_id or data.contact[ci].geom2 == box_geom_id
+    )
+
+
+@pytest.mark.parametrize("box_width_m", [0.030, 0.056, 0.076])
+def test_stock_robotiq_85_holds_box_on_small_close_and_hold_then_releases_on_open(box_width_m):
     xml_path = Path(xml_path_completion("grippers/robotiq_gripper_85.xml")).resolve()
     g_dir = xml_path.parent
     root = ET.fromstring(xml_path.read_text())
@@ -132,14 +90,15 @@ def test_robotiq_85_holds_box_on_small_close_and_hold_then_releases_on_open():
     wb = root.find("worldbody")
     box_body = ET.SubElement(wb, "body", {"name": "box", "pos": "0 0 0.3697"})
     ET.SubElement(box_body, "freejoint", {"name": "box_joint"})
+    half = box_width_m / 2.0
     ET.SubElement(
         box_body,
         "geom",
         {
             "name": "box_geom",
             "type": "box",
-            "size": "0.02805 0.02805 0.05075",
-            "density": "100",
+            "size": f"{half:.5f} {half:.5f} 0.05075",
+            "density": "200",
             "friction": "0.95 0.3 0.1",
             "solimp": "0.998 0.998 0.001",
             "solref": "0.001 1",
@@ -151,32 +110,33 @@ def test_robotiq_85_holds_box_on_small_close_and_hold_then_releases_on_open():
     lp = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "left_fingerpad_collision")
     rp = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "right_fingerpad_collision")
     bid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "box")
+    bgid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "box_geom")
 
     # Establish initial grasp under gravity.
     model.opt.gravity[:] = [0, 0, 0]
     data.ctrl[:] = 0.8
-    for _ in range(200):
+    for _ in range(300):
         mujoco.mj_step(model, data)
     model.opt.gravity[:] = [0, 0, -9.81]
-    for _ in range(100):
+    for _ in range(150):
         mujoco.mj_step(model, data)
     z_ref = float(data.xpos[bid][2])
 
     prev_tw = None
     for cmd in (+0.042, +0.040, 0.0, 0.0, -0.004, +0.020, 0.0, 0.0):
-        w = float(np.linalg.norm(data.geom_xpos[lp] - data.geom_xpos[rp]))
+        w = fingerpad_min_width(model, data, lp, rp)
         prev_tw = compute_gripper_target_width(w, cmd, prev_target_width=prev_tw)
-        data.ctrl[:] = width_to_joint(prev_tw)
+        data.ctrl[:] = width_to_ctrl(prev_tw)
         for _ in range(125):
             mujoco.mj_step(model, data)
-        assert data.ncon > 0, f"Dropped box during hold sequence at cmd={cmd}"
-        assert abs(float(data.xpos[bid][2]) - z_ref) < 0.005, f"Box slipped at cmd={cmd}"
+        assert _box_contact_count(data, bgid) > 0, f"Dropped {box_width_m*1000:.0f}mm box during hold at cmd={cmd}"
+        assert float(data.xpos[bid][2]) > z_ref - 0.005, f"Box slipped down at cmd={cmd}"
 
-    # An explicit open command (-0.10) should immediately overcome preload and release the box.
-    w = float(np.linalg.norm(data.geom_xpos[lp] - data.geom_xpos[rp]))
+    # An explicit open command (-0.10) should overcome preload and release the box cleanly.
+    w = fingerpad_min_width(model, data, lp, rp)
     prev_tw = compute_gripper_target_width(w, -0.10, prev_target_width=prev_tw)
-    data.ctrl[:] = width_to_joint(prev_tw)
+    data.ctrl[:] = width_to_ctrl(prev_tw)
     for _ in range(125):
         mujoco.mj_step(model, data)
-    assert data.ncon == 0
+    assert _box_contact_count(data, bgid) == 0
     assert float(data.xpos[bid][2]) < z_ref - 0.10
